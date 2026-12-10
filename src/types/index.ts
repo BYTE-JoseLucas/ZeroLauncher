@@ -108,6 +108,7 @@ export interface MetadataProgressEvent {
   game_title: string;
   found: boolean;
   source: string | null;
+  updated_game?: GameEntry | null;
 }
 
 export interface MetadataSettings {
@@ -119,6 +120,24 @@ export interface MetadataSettings {
   rawg_api_key: string;
   catalog_url: string;
   github_token: string;
+  embed_games: boolean;
+}
+
+export interface ActiveGameSession {
+  game_id: string;
+  game_title: string;
+  console_id: string;
+  emulator_name: string;
+  embedded: boolean;
+  fullscreen: boolean;
+  started_at: string;
+}
+
+export interface GameSessionEvent {
+  game_id: string;
+  status: "launching" | "embedded" | "detached" | "ended" | "fallback";
+  fullscreen: boolean;
+  message: string | null;
 }
 
 export interface UpdateGamePayload {
@@ -148,4 +167,5 @@ export const DEFAULT_METADATA_SETTINGS: MetadataSettings = {
   rawg_api_key: "",
   catalog_url: "",
   github_token: "",
+  embed_games: true,
 };

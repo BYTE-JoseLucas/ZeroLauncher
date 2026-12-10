@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Cpu,
   FolderOpen,
@@ -42,11 +42,41 @@ export const GameGrid: React.FC<GameGridProps> = ({
   onOpenFolder,
   onClearFilters,
 }) => {
+  const [failedCovers, setFailedCovers] = useState<Record<string, true>>({});
   const installedCount = emulators.filter((e) => e.installed).length;
+
+  useEffect(() => {
+    setFailedCovers({});
+  }, [coverVersion]);
+
   const activeEmu =
     selectedConsole !== "all"
       ? emulators.find((e) => e.entry.id === selectedConsole)
       : undefined;
+
+  // Choose an ideal card aspect ratio based on the console(s) currently shown
+  // while keeping object-contain so no box art (horizontal, square, or vertical) is ever cropped.
+  const distinctConsoles = new Set(games.map((g) => g.console_id));
+  const effectiveConsole =
+    selectedConsole !== "all"
+      ? selectedConsole
+      : distinctConsoles.size === 1
+        ? Array.from(distinctConsoles)[0]
+        : "mixed";
+
+  const cardAspectClass =
+    effectiveConsole === "snes"
+      ? "aspect-[4/3]"
+      : effectiveConsole === "ps1" || effectiveConsole === "mixed"
+        ? "aspect-square"
+        : "aspect-[2/3]";
+
+  const gridColsClass =
+    effectiveConsole === "snes"
+      ? "grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+      : effectiveConsole === "ps1" || effectiveConsole === "mixed"
+        ? "grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+        : "grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7";
 
   if (games.length === 0) {
     // Empty state 1: Search or filter returned nothing while library has games
@@ -171,10 +201,11 @@ export const GameGrid: React.FC<GameGridProps> = ({
 
   return (
     <div className="mx-auto w-full max-w-[1680px] px-5 py-6">
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7">
+      <div className={cn("grid", gridColsClass)}>
         {games.map((game) => {
           const meta = getConsoleMeta(game.console_id);
           const coverSrc = getCoverImageUrl(game.cover_full_path, coverVersion);
+          const showCover = Boolean(coverSrc) && !failedCovers[game.id];
 
           return (
             <div
@@ -190,15 +221,32 @@ export const GameGrid: React.FC<GameGridProps> = ({
               }}
               className="group flex flex-col text-left focus:outline-none cursor-pointer"
             >
-              {/* 2:3 Vertical Cover Card */}
-              <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-900 shadow-lg shadow-black/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:border-violet-500/60 group-hover:shadow-violet-950/40 group-focus-visible:ring-2 group-focus-visible:ring-violet-500">
-                {coverSrc ? (
-                  <img
-                    src={coverSrc}
-                    alt={game.title}
-                    loading="lazy"
-                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                  />
+              {/* Adaptive Cover Card (never crops horizontal, square, or vertical boxart) */}
+              <div
+                className={cn(
+                  "relative w-full overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-900 shadow-lg shadow-black/40 transition-all duration-200 group-hover:-translate-y-1 group-hover:border-violet-500/60 group-hover:shadow-violet-950/40 group-focus-visible:ring-2 group-focus-visible:ring-violet-500",
+                  cardAspectClass
+                )}
+              >
+                {showCover && coverSrc ? (
+                  <>
+                    <img
+                      src={coverSrc}
+                      alt=""
+                      aria-hidden="true"
+                      loading="lazy"
+                      className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl brightness-50"
+                    />
+                    <img
+                      src={coverSrc}
+                      alt={game.title}
+                      loading="lazy"
+                      onError={() =>
+                        setFailedCovers((prev) => ({ ...prev, [game.id]: true }))
+                      }
+                      className="relative z-[1] h-full w-full object-contain p-1 drop-shadow-[0_6px_14px_rgba(0,0,0,0.65)] transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  </>
                 ) : (
                   <div
                     className={cn(
@@ -222,12 +270,12 @@ export const GameGrid: React.FC<GameGridProps> = ({
                 )}
 
                 {/* Subtle bottom gradient for polish */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/20 to-transparent opacity-70 transition-opacity group-hover:opacity-90" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[2] h-14 bg-gradient-to-t from-black/65 via-black/15 to-transparent opacity-60 transition-opacity group-hover:opacity-85" />
 
                 {/* Discreet Console Badge (top-left) */}
                 <div
                   className={cn(
-                    "absolute left-2 top-2 flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide backdrop-blur-md",
+                    "absolute left-2 top-2 z-10 flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide backdrop-blur-md",
                     "border-white/10 bg-zinc-950/75 text-zinc-100"
                   )}
                 >
@@ -240,7 +288,7 @@ export const GameGrid: React.FC<GameGridProps> = ({
 
                 {/* Favorite indicator (top-right) */}
                 {game.favorite && (
-                  <div className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-950/75 text-amber-400 backdrop-blur-md">
+                  <div className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-950/75 text-amber-400 backdrop-blur-md">
                     <Star className="h-3.5 w-3.5 fill-amber-400" />
                   </div>
                 )}
@@ -253,7 +301,7 @@ export const GameGrid: React.FC<GameGridProps> = ({
                     e.stopPropagation();
                     onQuickPlay(game);
                   }}
-                  className="absolute bottom-2.5 right-2.5 flex h-9 w-9 translate-y-1 items-center justify-center rounded-full bg-violet-600 text-white opacity-0 shadow-lg shadow-black/60 transition-all duration-150 hover:scale-105 hover:bg-violet-500 group-hover:translate-y-0 group-hover:opacity-100 cursor-pointer"
+                  className="absolute bottom-2.5 right-2.5 z-10 flex h-9 w-9 translate-y-1 items-center justify-center rounded-full bg-violet-600 text-white opacity-0 shadow-lg shadow-black/60 transition-all duration-150 hover:scale-105 hover:bg-violet-500 group-hover:translate-y-0 group-hover:opacity-100 cursor-pointer"
                 >
                   <Play className="ml-0.5 h-4 w-4 fill-white" />
                 </button>

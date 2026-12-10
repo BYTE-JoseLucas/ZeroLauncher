@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { load } from "@tauri-apps/plugin-store";
 import {
   DEFAULT_METADATA_SETTINGS,
+  type ActiveGameSession,
   type EmulatorStatus,
   type GameEntry,
   type InstalledEmulatorInfo,
@@ -143,14 +144,29 @@ export const api = {
     workspacePath: string,
     gameId: string,
     consoleId: string,
-    catalogUrl?: string
+    catalogUrl?: string,
+    embed = true,
+    topBarHeight = 48
   ) =>
-    invoke<void>("launch_game", {
+    invoke<ActiveGameSession | null>("launch_game", {
       workspacePath,
       gameId,
       consoleId,
       catalogUrl: catalogUrl || null,
+      embed,
+      topBarHeight,
     }),
+
+  getActiveGameSession: () =>
+    invoke<ActiveGameSession | null>("get_active_game_session"),
+
+  stopEmbeddedGame: () => invoke<void>("stop_embedded_game"),
+
+  detachEmbeddedGame: () => invoke<void>("detach_embedded_game"),
+
+  toggleEmbeddedFullscreen: () => invoke<boolean>("toggle_embedded_fullscreen"),
+
+  focusEmbeddedGame: () => invoke<void>("focus_embedded_game"),
 
   fetchGameMetadata: (
     workspacePath: string,

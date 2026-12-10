@@ -8,6 +8,10 @@ import { GameDetailModal } from "@/components/GameDetailModal";
 import { EmulatorsDrawer } from "@/components/EmulatorsDrawer";
 import { SettingsModal } from "@/components/SettingsModal";
 import {
+  EMBEDDED_TOP_BAR_HEIGHT,
+  EmbeddedGameBar,
+} from "@/components/EmbeddedGameBar";
+import {
   api,
   getSavedWorkspacePath,
   loadMetadataSettings,
@@ -16,10 +20,12 @@ import {
 } from "@/services/api";
 import {
   DEFAULT_METADATA_SETTINGS,
+  type ActiveGameSession,
   type ConsoleFilter,
   type DownloadProgressEvent,
   type EmulatorStatus,
   type GameEntry,
+  type GameSessionEvent,
   type MetadataProgressEvent,
   type MetadataSettings,
   type ReleaseCheckResult,
@@ -56,6 +62,10 @@ export const App: React.FC = () => {
   const [scrapeProgress, setScrapeProgress] = useState<MetadataProgressEvent | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
+  const [activeSession, setActiveSession] = useState<ActiveGameSession | null>(null);
+  const [sessionPhase, setSessionPhase] = useState<"launching" | "embedded">("launching");
+  const [sessionStatusMsg, setSessionStatusMsg] = useState<string | null>(null);
+
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -77,8 +87,42 @@ export const App: React.FC = () => {
       ]);
       setEmulators(emuList);
       setGames(cachedGames);
+      return cachedGames;
     },
     []
+  );
+
+  const runBatchScrape = useCallback(
+    async (
+      wsPath: string,
+      activeSettings: MetadataSettings,
+      onlyMissing: boolean,
+      silent = false
+    ) => {
+      setIsScrapingAll(true);
+      try {
+        const updated = await api.fetchAllMetadata(
+          wsPath,
+          activeSettings,
+          onlyMissing
+        );
+        setGames(updated);
+        setCoverVersion(Date.now());
+        if (!silent) {
+          const withCovers = updated.filter((g) => !!g.cover_full_path).length;
+          showToast(
+            "success",
+            `Busca de capas concluída (${withCovers}/${updated.length} jogos com capa).`
+          );
+        }
+      } catch (err) {
+        showToast("error", String(err));
+      } finally {
+        setIsScrapingAll(false);
+        setScrapeProgress(null);
+      }
+    },
+    [showToast]
   );
 
   // Boot: load stored settings and validate saved workspace_path
@@ -98,7 +142,14 @@ export const App: React.FC = () => {
           if (cancelled) return;
           if (status.valid) {
             setWorkspacePath(savedPath);
-            await refreshLibraryData(savedPath, loadedSettings);
+            const cachedGames = await refreshLibraryData(savedPath, loadedSettings);
+            if (
+              !cancelled &&
+              cachedGames.length > 0 &&
+              cachedGames.every((g) => !g.cover_full_path)
+            ) {
+              void runBatchScrape(savedPath, loadedSettings, true, false);
+            }
           } else {
             setPreviousInvalidPath(savedPath);
             setWorkspaceError(
@@ -120,7 +171,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [refreshLibraryData]);
+  }, [refreshLibraryData, runBatchScrape]);
 
   // Subscribe to Tauri real-time download & metadata scraping events
   useEffect(() => {
@@ -135,15 +186,48 @@ export const App: React.FC = () => {
     const unlistenScrape = listen<MetadataProgressEvent>(
       "metadata-scrape-progress",
       (event) => {
-        setScrapeProgress(event.payload);
+        const payload = event.payload;
+        setScrapeProgress(payload);
+        if (payload.updated_game) {
+          const updatedGame = payload.updated_game;
+          setGames((prev) =>
+            prev.map((g) => (g.id === updatedGame.id ? updatedGame : g))
+          );
+        }
+      }
+    );
+
+    const unlistenSession = listen<GameSessionEvent>(
+      "game-session-event",
+      (event) => {
+        const payload = event.payload;
+        if (payload.status === "launching") {
+          setSessionPhase("launching");
+          setSessionStatusMsg(payload.message);
+        } else if (payload.status === "embedded") {
+          setSessionPhase("embedded");
+          setSessionStatusMsg(null);
+          setActiveSession((prev) =>
+            prev ? { ...prev, fullscreen: payload.fullscreen } : prev
+          );
+        } else {
+          // "ended" | "detached" | "fallback"
+          setActiveSession(null);
+          setSessionPhase("launching");
+          setSessionStatusMsg(null);
+          if (payload.message) {
+            showToast("info", payload.message);
+          }
+        }
       }
     );
 
     return () => {
       unlistenDownload.then((fn) => fn());
       unlistenScrape.then((fn) => fn());
+      unlistenSession.then((fn) => fn());
     };
-  }, []);
+  }, [showToast]);
 
   // Global keyboard shortcuts: `/` focuses search
   useEffect(() => {
@@ -193,6 +277,9 @@ export const App: React.FC = () => {
       "success",
       `Biblioteca carregada (${scanned.total_games} jogos encontrados).`
     );
+    if (scanned.games.some((g) => !g.cover_full_path)) {
+      void runBatchScrape(path, settings, true, false);
+    }
   };
 
   const handleScanGames = async () => {
@@ -212,17 +299,10 @@ export const App: React.FC = () => {
         `Varredura concluída: ${res.total_games} jogos (${res.added} novos, ${res.removed} removidos).`
       );
 
-      // Automatically fetch missing boxart/metadata for newly added games in the background
-      if (res.added > 0) {
-        setIsScrapingAll(true);
-        try {
-          const updated = await api.fetchAllMetadata(workspacePath, settings, true);
-          setGames(updated);
-          setCoverVersion(Date.now());
-        } finally {
-          setIsScrapingAll(false);
-          setScrapeProgress(null);
-        }
+      // Automatically fetch missing boxart/metadata when games are added or missing covers
+      const hasMissingCovers = res.games.some((g) => !g.cover_full_path);
+      if ((res.added > 0 || hasMissingCovers) && !isScrapingAll) {
+        await runBatchScrape(workspacePath, settings, true, false);
       }
     } catch (err) {
       showToast("error", String(err));
@@ -306,17 +386,62 @@ export const App: React.FC = () => {
   const handleLaunchGame = async (game: GameEntry) => {
     if (!workspacePath) return;
     try {
-      await api.launchGame(
+      setSelectedGameId(null);
+      const shouldEmbed = settings.embed_games !== false;
+      const session = await api.launchGame(
         workspacePath,
         game.id,
         game.console_id,
-        settings.catalog_url
+        settings.catalog_url,
+        shouldEmbed,
+        EMBEDDED_TOP_BAR_HEIGHT
       );
-      showToast("info", `Iniciando ${game.title}...`);
+      if (session) {
+        setActiveSession(session);
+        setSessionPhase("launching");
+        setSessionStatusMsg(`Iniciando ${session.emulator_name}...`);
+      } else {
+        showToast("info", `Iniciando ${game.title}...`);
+      }
       const refreshed = await api.getCachedGames(workspacePath);
       setGames(refreshed);
     } catch (err) {
       showToast("error", String(err));
+    }
+  };
+
+  const handleStopEmbeddedGame = async () => {
+    try {
+      await api.stopEmbeddedGame();
+      setActiveSession(null);
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
+  const handleDetachEmbeddedGame = async () => {
+    try {
+      await api.detachEmbeddedGame();
+      setActiveSession(null);
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
+  const handleToggleEmbeddedFullscreen = async () => {
+    try {
+      const isFs = await api.toggleEmbeddedFullscreen();
+      setActiveSession((prev) => (prev ? { ...prev, fullscreen: isFs } : prev));
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
+  const handleFocusEmbeddedGame = async () => {
+    try {
+      await api.focusEmbeddedGame();
+    } catch {
+      // ignore focus error
     }
   };
 
@@ -360,24 +485,17 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleScrapeAllMissing = async (onlyMissing: boolean) => {
+  const handleScrapeAllMissing = async (
+    onlyMissing: boolean,
+    overrideSettings?: MetadataSettings
+  ) => {
     if (!workspacePath || isScrapingAll) return;
-    setIsScrapingAll(true);
-    try {
-      const updated = await api.fetchAllMetadata(
-        workspacePath,
-        settings,
-        onlyMissing
-      );
-      setGames(updated);
-      setCoverVersion(Date.now());
-      showToast("success", "Busca automática de capas e metadados concluída!");
-    } catch (err) {
-      showToast("error", String(err));
-    } finally {
-      setIsScrapingAll(false);
-      setScrapeProgress(null);
+    const activeSettings = overrideSettings ?? settings;
+    if (overrideSettings) {
+      await saveMetadataSettings(overrideSettings);
+      setSettings(overrideSettings);
     }
+    await runBatchScrape(workspacePath, activeSettings, onlyMissing, false);
   };
 
   const handleSaveSettings = async (newSettings: MetadataSettings) => {
@@ -463,6 +581,20 @@ export const App: React.FC = () => {
         previousPath={previousInvalidPath}
         onCreateLibrary={handleCreateLibrary}
         onLoadLibrary={handleLoadLibrary}
+      />
+    );
+  }
+
+  if (activeSession) {
+    return (
+      <EmbeddedGameBar
+        session={activeSession}
+        phase={sessionPhase}
+        statusMessage={sessionStatusMsg}
+        onFocusGame={handleFocusEmbeddedGame}
+        onToggleFullscreen={handleToggleEmbeddedFullscreen}
+        onDetachGame={handleDetachEmbeddedGame}
+        onStopGame={handleStopEmbeddedGame}
       />
     );
   }

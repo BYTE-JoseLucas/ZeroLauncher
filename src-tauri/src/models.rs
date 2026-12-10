@@ -138,6 +138,7 @@ pub struct MetadataProgressEvent {
     pub game_title: String,
     pub found: bool,
     pub source: Option<String>,
+    pub updated_game: Option<GameEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -182,4 +183,23 @@ pub struct ReleaseCheckResult {
     pub download_url: Option<String>,
     pub update_available: bool,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveGameSession {
+    pub game_id: String,
+    pub game_title: String,
+    pub console_id: String,
+    pub emulator_name: String,
+    pub embedded: bool,
+    pub fullscreen: bool,
+    pub started_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameSessionEvent {
+    pub game_id: String,
+    pub status: String, // "launching" | "embedded" | "detached" | "ended" | "fallback"
+    pub fullscreen: bool,
+    pub message: Option<String>,
 }

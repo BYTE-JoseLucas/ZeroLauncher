@@ -63,6 +63,7 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
   const [busyAction, setBusyAction] = useState<
     "play" | "save" | "scrape" | "cover" | null
   >(null);
+  const [coverLoadError, setCoverLoadError] = useState(false);
 
   useEffect(() => {
     if (game) {
@@ -72,13 +73,26 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
       setDeveloper(game.developer ?? "");
       setGenre(game.genre ?? "");
       setEditing(false);
+      setCoverLoadError(false);
     }
-  }, [game]);
+  }, [game, coverVersion]);
 
   if (!game) return null;
 
   const meta = getConsoleMeta(game.console_id);
   const coverSrc = getCoverImageUrl(game.cover_full_path, coverVersion);
+  const coverColumnClass =
+    game.console_id === "snes"
+      ? "md:w-72"
+      : game.console_id === "ps1"
+        ? "md:w-60"
+        : "md:w-52";
+  const coverAspectClass =
+    game.console_id === "snes"
+      ? "aspect-[4/3]"
+      : game.console_id === "ps1"
+        ? "aspect-square"
+        : "aspect-[2/3]";
 
   const handlePlayClick = async () => {
     setBusyAction("play");
@@ -152,15 +166,29 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
             />
           )}
 
-          {/* Left Column: 2:3 Featured Cover + Cover Actions */}
-          <div className="relative z-10 flex w-full shrink-0 flex-col gap-3 md:w-52">
-            <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl shadow-black/70">
-              {coverSrc ? (
-                <img
-                  src={coverSrc}
-                  alt={game.title}
-                  className="h-full w-full object-cover"
-                />
+          {/* Left Column: Adaptive Featured Cover + Cover Actions */}
+          <div className={cn("relative z-10 flex w-full shrink-0 flex-col gap-3", coverColumnClass)}>
+            <div
+              className={cn(
+                "relative w-full overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl shadow-black/70",
+                coverAspectClass
+              )}
+            >
+              {coverSrc && !coverLoadError ? (
+                <>
+                  <img
+                    src={coverSrc}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl brightness-50"
+                  />
+                  <img
+                    src={coverSrc}
+                    alt={game.title}
+                    onError={() => setCoverLoadError(true)}
+                    className="relative z-[1] h-full w-full object-contain p-1.5 drop-shadow-[0_8px_18px_rgba(0,0,0,0.7)]"
+                  />
+                </>
               ) : (
                 <div
                   className={cn(

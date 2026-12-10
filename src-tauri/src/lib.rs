@@ -1,31 +1,46 @@
 mod catalog;
 mod downloader;
+mod embed;
 mod metadata;
 mod models;
 mod saves;
 mod scanner;
 mod workspace;
 
+use embed::EmbedManager;
 use models::{
-    Catalog, EmulatorStatus, GameEntry, InstalledEmulatorInfo, MetadataSettings,
+    ActiveGameSession, Catalog, EmulatorStatus, GameEntry, InstalledEmulatorInfo, MetadataSettings,
     ReleaseCheckResult, ScanResult, UpdateGamePayload, WorkspaceStatus,
 };
-use std::path::PathBuf;
-use tauri::AppHandle;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+
+fn allow_workspace_covers(app: &AppHandle, ws: &Path) {
+    let dir = workspace::covers_dir(ws);
+    let _ = app.asset_protocol_scope().allow_directory(&dir, true);
+}
 
 #[tauri::command]
-fn validate_workspace(workspace_path: String) -> Result<WorkspaceStatus, String> {
+fn validate_workspace(app: AppHandle, workspace_path: String) -> Result<WorkspaceStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
     workspace::validate_workspace(&workspace_path)
 }
 
 #[tauri::command]
-fn create_workspace(workspace_path: String) -> Result<WorkspaceStatus, String> {
-    workspace::create_workspace(&workspace_path)
+fn create_workspace(app: AppHandle, workspace_path: String) -> Result<WorkspaceStatus, String> {
+    let res = workspace::create_workspace(&workspace_path);
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
+    res
 }
 
 #[tauri::command]
-fn load_workspace(workspace_path: String) -> Result<WorkspaceStatus, String> {
-    workspace::load_workspace(&workspace_path)
+fn load_workspace(app: AppHandle, workspace_path: String) -> Result<WorkspaceStatus, String> {
+    let res = workspace::load_workspace(&workspace_path);
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
+    res
 }
 
 #[tauri::command]
@@ -126,42 +141,94 @@ fn reconfigure_saves(workspace_path: String, emulator_id: String) -> Result<(), 
 }
 
 #[tauri::command]
-fn get_cached_games(workspace_path: String) -> Result<Vec<GameEntry>, String> {
+fn get_cached_games(app: AppHandle, workspace_path: String) -> Result<Vec<GameEntry>, String> {
     let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
     let cache = workspace::load_library_cache(&ws)?;
     Ok(cache.games)
 }
 
 #[tauri::command]
 async fn scan_games(
+    app: AppHandle,
     workspace_path: String,
     catalog_url: Option<String>,
 ) -> Result<ScanResult, String> {
     let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     scanner::scan_workspace_games(&ws, &cat)
 }
 
 #[tauri::command]
 async fn launch_game(
+    app: AppHandle,
+    embed_mgr: State<'_, EmbedManager>,
     workspace_path: String,
     game_id: String,
     console_id: String,
     catalog_url: Option<String>,
-) -> Result<(), String> {
+    embed: Option<bool>,
+    top_bar_height: Option<f64>,
+) -> Result<Option<ActiveGameSession>, String> {
     let ws = PathBuf::from(&workspace_path);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &console_id)?;
-    downloader::launch_game_process(&ws, &game_id, entry)
+    let (child, game) = downloader::launch_game_process(&ws, &game_id, entry)?;
+
+    if embed.unwrap_or(true) {
+        let session = embed_mgr.start_embedded_session(
+            &app,
+            child,
+            game.id,
+            game.title,
+            game.console_id,
+            entry.name.clone(),
+            top_bar_height.unwrap_or(48.0),
+        )?;
+        Ok(Some(session))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+fn get_active_game_session(embed_mgr: State<'_, EmbedManager>) -> Option<ActiveGameSession> {
+    embed_mgr.get_active_session()
+}
+
+#[tauri::command]
+fn stop_embedded_game(app: AppHandle, embed_mgr: State<'_, EmbedManager>) -> Result<(), String> {
+    embed_mgr.stop_active(&app)
+}
+
+#[tauri::command]
+fn detach_embedded_game(app: AppHandle, embed_mgr: State<'_, EmbedManager>) -> Result<(), String> {
+    embed_mgr.detach_active(&app)
+}
+
+#[tauri::command]
+fn toggle_embedded_fullscreen(
+    app: AppHandle,
+    embed_mgr: State<'_, EmbedManager>,
+) -> Result<bool, String> {
+    embed_mgr.toggle_fullscreen(&app)
+}
+
+#[tauri::command]
+fn focus_embedded_game(embed_mgr: State<'_, EmbedManager>) -> Result<(), String> {
+    embed_mgr.focus_active()
 }
 
 #[tauri::command]
 async fn fetch_game_metadata(
+    app: AppHandle,
     workspace_path: String,
     game_id: String,
     settings: MetadataSettings,
 ) -> Result<GameEntry, String> {
     let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(Some(&settings.catalog_url)).await?;
     metadata::fetch_metadata_for_game(&ws, &cat, &game_id, &settings).await
 }
@@ -174,6 +241,7 @@ async fn fetch_all_metadata(
     only_missing: bool,
 ) -> Result<Vec<GameEntry>, String> {
     let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(Some(&settings.catalog_url)).await?;
     metadata::fetch_missing_metadata_batch(&app, &ws, &cat, &settings, only_missing).await
 }
@@ -189,11 +257,13 @@ fn update_game_metadata(
 
 #[tauri::command]
 fn set_game_cover(
+    app: AppHandle,
     workspace_path: String,
     game_id: String,
     source_image_path: String,
 ) -> Result<GameEntry, String> {
     let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
     metadata::set_game_cover_from_local_file(&ws, &game_id, &source_image_path)
 }
 
@@ -216,11 +286,25 @@ fn open_path_in_explorer(path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(EmbedManager::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| match event {
+            WindowEvent::Resized(_) => {
+                if let Some(mgr) = window.app_handle().try_state::<EmbedManager>() {
+                    mgr.resize_active();
+                }
+            }
+            WindowEvent::CloseRequested { .. } => {
+                if let Some(mgr) = window.app_handle().try_state::<EmbedManager>() {
+                    mgr.shutdown_on_app_exit();
+                }
+            }
+            _ => {}
+        })
         .invoke_handler(tauri::generate_handler![
             validate_workspace,
             create_workspace,
@@ -233,6 +317,11 @@ pub fn run() {
             get_cached_games,
             scan_games,
             launch_game,
+            get_active_game_session,
+            stop_embedded_game,
+            detach_embedded_game,
+            toggle_embedded_fullscreen,
+            focus_embedded_game,
             fetch_game_metadata,
             fetch_all_metadata,
             update_game_metadata,

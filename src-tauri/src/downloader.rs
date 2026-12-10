@@ -587,12 +587,13 @@ pub async fn install_or_update_emulator(
 }
 
 /// Launches a game via its configured emulator executable and CLI arguments,
-/// then records play_count and last_played in library-cache.json.
+/// records play_count and last_played in library-cache.json, and returns the
+/// spawned child process along with the GameEntry snapshot.
 pub fn launch_game_process(
     workspace: &Path,
     game_id: &str,
     entry: &EmulatorCatalogEntry,
-) -> Result<(), String> {
+) -> Result<(std::process::Child, crate::models::GameEntry), String> {
     let mut cache = load_library_cache(workspace)?;
     let game_idx = cache
         .games
@@ -633,14 +634,16 @@ pub fn launch_game_process(
         cmd.current_dir(exe_parent);
     }
 
-    cmd.spawn()
+    let child = cmd
+        .spawn()
         .map_err(|e| format!("Falha ao iniciar {}: {}", entry.name, e))?;
 
     // Update play telemetry in cache
     cache.games[game_idx].play_count += 1;
     cache.games[game_idx].last_played = Some(Utc::now().to_rfc3339());
+    let game_snapshot = cache.games[game_idx].clone();
     cache.updated_at = Utc::now().to_rfc3339();
     save_library_cache(workspace, &cache)?;
 
-    Ok(())
+    Ok((child, game_snapshot))
 }

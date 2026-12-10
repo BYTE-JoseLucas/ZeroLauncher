@@ -29,7 +29,10 @@ interface SettingsModalProps {
   onSaveSettings: (settings: MetadataSettings) => Promise<void>;
   onSwitchWorkspace: (mode: "create" | "load", newPath: string) => Promise<void>;
   onOpenFolder: (path: string) => void;
-  onScrapeAllMissing: (onlyMissing: boolean) => Promise<void>;
+  onScrapeAllMissing: (
+    onlyMissing: boolean,
+    overrideSettings?: MetadataSettings
+  ) => Promise<void>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -127,6 +130,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
+          {/* Game Execution Mode Section */}
+          <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  Abrir jogos dentro do ZeroLauncher (Modo Embutido)
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                  Encaixa a janela do emulador diretamente dentro do ZeroLauncher
+                  com barra superior de controle, Tela Cheia (<code className="rounded bg-zinc-800 px-1 text-zinc-200">F11</code>) e
+                  botão para desacoplar em janela externa a qualquer momento.
+                </p>
+              </div>
+              <label className="relative inline-flex shrink-0 cursor-pointer items-center pt-0.5">
+                <input
+                  type="checkbox"
+                  checked={form.embed_games}
+                  onChange={(e) =>
+                    setForm({ ...form, embed_games: e.target.checked })
+                  }
+                  className="peer sr-only"
+                />
+                <div className="h-6 w-11 rounded-full border border-zinc-700 bg-zinc-800 transition-colors peer-checked:border-violet-500 peer-checked:bg-violet-600 after:absolute after:left-[3px] after:top-[5px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-5" />
+              </label>
+            </div>
+          </section>
+
           {/* Metadata & Covers Section */}
           <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-4 space-y-4">
             <div className="flex items-center justify-between gap-2">
@@ -147,7 +177,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 variant="secondary"
                 size="sm"
                 disabled={isScrapingAll}
-                onClick={() => onScrapeAllMissing(true)}
+                onClick={() => onScrapeAllMissing(true, form)}
               >
                 {isScrapingAll ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -208,6 +238,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   Libretro Boxart CDN (Apenas capas, sem API Key)
                 </option>
               </select>
+              {form.provider === "screenscraper" &&
+                (!form.screenscraper_dev_id.trim() ||
+                  !form.screenscraper_dev_pass.trim()) && (
+                  <p className="mt-1.5 text-[11px] text-amber-400">
+                    ScreenScraper requer Dev ID e Dev Password. Enquanto estiverem
+                    vazios, o ZeroLauncher usará o Libretro Boxart automaticamente
+                    para baixar as capas.
+                  </p>
+                )}
+              {form.provider === "rawg" && !form.rawg_api_key.trim() && (
+                <p className="mt-1.5 text-[11px] text-amber-400">
+                  RAWG requer uma API Key gratuita. Enquanto estiver vazia, o
+                  ZeroLauncher usará o Libretro Boxart automaticamente para baixar
+                  as capas.
+                </p>
+              )}
             </div>
 
             {/* ScreenScraper Credentials */}
