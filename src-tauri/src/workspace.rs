@@ -1,0 +1,312 @@
+use crate::catalog::load_embedded_catalog;
+use crate::downloader::find_emulator_executable;
+use crate::models::{
+    GameEntry, InstalledEmulatorInfo, LibraryCache, LibraryManifest, WorkspaceStatus,
+};
+use crate::saves::configure_emulator_saves;
+use chrono::Utc;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const MANIFEST_FILENAME: &str = "zerolauncher-library.json";
+pub const EMULATORS_DIR: &str = ".emulators";
+pub const METADATA_DIR: &str = ".metadata";
+pub const COVERS_DIR: &str = "covers";
+pub const CACHE_FILENAME: &str = "library-cache.json";
+
+pub fn manifest_path(workspace: &Path) -> PathBuf {
+    workspace.join(MANIFEST_FILENAME)
+}
+
+pub fn emulators_dir(workspace: &Path) -> PathBuf {
+    workspace.join(EMULATORS_DIR)
+}
+
+pub fn metadata_dir(workspace: &Path) -> PathBuf {
+    workspace.join(METADATA_DIR)
+}
+
+pub fn covers_dir(workspace: &Path) -> PathBuf {
+    metadata_dir(workspace).join(COVERS_DIR)
+}
+
+pub fn cache_path(workspace: &Path) -> PathBuf {
+    metadata_dir(workspace).join(CACHE_FILENAME)
+}
+
+pub fn console_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    workspace.join(console_id)
+}
+
+pub fn console_games_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    console_dir(workspace, console_id).join("games")
+}
+
+pub fn console_saves_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    console_dir(workspace, console_id).join("saves")
+}
+
+/// Idempotently creates <console>/games/ and <console>/saves/ on demand.
+/// Never overwrites existing files or saves.
+pub fn ensure_console_directories(
+    workspace: &Path,
+    console_id: &str,
+) -> Result<(PathBuf, PathBuf), String> {
+    let games = console_games_dir(workspace, console_id);
+    let saves = console_saves_dir(workspace, console_id);
+
+    fs::create_dir_all(&games)
+        .map_err(|e| format!("Erro ao criar pasta de jogos '{}': {}", games.display(), e))?;
+    fs::create_dir_all(&saves)
+        .map_err(|e| format!("Erro ao criar pasta de saves '{}': {}", saves.display(), e))?;
+
+    Ok((games, saves))
+}
+
+pub fn load_manifest(workspace: &Path) -> Result<LibraryManifest, String> {
+    let path = manifest_path(workspace);
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("Não foi possível ler {}: {}", path.display(), e))?;
+    serde_json::from_str::<LibraryManifest>(&raw)
+        .map_err(|e| format!("Arquivo {} inválido: {}", MANIFEST_FILENAME, e))
+}
+
+pub fn save_manifest(workspace: &Path, manifest: &LibraryManifest) -> Result<(), String> {
+    let path = manifest_path(workspace);
+    let content = serde_json::to_string_pretty(manifest)
+        .map_err(|e| format!("Erro ao serializar manifesto: {}", e))?;
+    fs::write(&path, content)
+        .map_err(|e| format!("Erro ao gravar {}: {}", path.display(), e))
+}
+
+pub fn hydrate_game_paths(workspace: &Path, games: &mut [GameEntry]) {
+    let covers = covers_dir(workspace);
+    for game in games.iter_mut() {
+        let rom_abs = workspace.join(&game.rom_rel_path);
+        game.rom_full_path = rom_abs.to_string_lossy().to_string();
+
+        if let Some(ref cover_file) = game.cover_file {
+            let cover_abs = covers.join(cover_file);
+            if cover_abs.exists() {
+                game.cover_full_path = Some(cover_abs.to_string_lossy().to_string());
+            } else {
+                game.cover_full_path = None;
+            }
+        } else {
+            game.cover_full_path = None;
+        }
+    }
+}
+
+pub fn load_library_cache(workspace: &Path) -> Result<LibraryCache, String> {
+    let path = cache_path(workspace);
+    if !path.exists() {
+        return Ok(LibraryCache {
+            schema_version: 1,
+            updated_at: Utc::now().to_rfc3339(),
+            games: Vec::new(),
+        });
+    }
+
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("Erro ao ler {}: {}", CACHE_FILENAME, e))?;
+    let mut cache = serde_json::from_str::<LibraryCache>(&raw)
+        .map_err(|e| format!("Arquivo {} inválido: {}", CACHE_FILENAME, e))?;
+    hydrate_game_paths(workspace, &mut cache.games);
+    Ok(cache)
+}
+
+pub fn save_library_cache(workspace: &Path, cache: &LibraryCache) -> Result<(), String> {
+    let meta = metadata_dir(workspace);
+    fs::create_dir_all(&meta).map_err(|e| format!("Erro ao criar .metadata: {}", e))?;
+
+    let path = cache_path(workspace);
+    let content = serde_json::to_string_pretty(cache)
+        .map_err(|e| format!("Erro ao serializar cache da biblioteca: {}", e))?;
+    fs::write(&path, content)
+        .map_err(|e| format!("Erro ao gravar {}: {}", CACHE_FILENAME, e))
+}
+
+pub fn detect_existing_consoles(workspace: &Path) -> Vec<String> {
+    let Ok(catalog) = load_embedded_catalog() else {
+        return Vec::new();
+    };
+
+    catalog
+        .emulators
+        .iter()
+        .filter(|emu| console_games_dir(workspace, &emu.id).is_dir())
+        .map(|emu| emu.id.clone())
+        .collect()
+}
+
+/// Initializes a brand new portable ZeroLauncher library at `workspace`.
+/// Strictly creates only base folders (.emulators/, .metadata/, .metadata/covers/)
+/// and zerolauncher-library.json. Console folders are created on demand.
+pub fn create_workspace(workspace_path: &str) -> Result<WorkspaceStatus, String> {
+    let workspace = PathBuf::from(workspace_path);
+    fs::create_dir_all(&workspace)
+        .map_err(|e| format!("Não foi possível criar a pasta da biblioteca: {}", e))?;
+    fs::create_dir_all(emulators_dir(&workspace))
+        .map_err(|e| format!("Erro ao criar .emulators/: {}", e))?;
+    fs::create_dir_all(covers_dir(&workspace))
+        .map_err(|e| format!("Erro ao criar .metadata/covers/: {}", e))?;
+
+    let now = Utc::now().to_rfc3339();
+    if manifest_path(&workspace).exists() {
+        let _ = load_manifest(&workspace)?;
+    } else {
+        let m = LibraryManifest {
+            app: "ZeroLauncher".to_string(),
+            schema_version: 1,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            installed_emulators: HashMap::new(),
+        };
+        save_manifest(&workspace, &m)?;
+    }
+
+    if !cache_path(&workspace).exists() {
+        let cache = LibraryCache {
+            schema_version: 1,
+            updated_at: now,
+            games: Vec::new(),
+        };
+        save_library_cache(&workspace, &cache)?;
+    }
+
+    validate_workspace(workspace_path)
+}
+
+/// Loads an existing ZeroLauncher library (e.g. from backup/USB/cloud drive).
+/// Automatically detects installed emulators, repairs save redirection paths
+/// if the folder was moved, and preserves all existing ROMs, saves, and metadata.
+pub fn load_workspace(workspace_path: &str) -> Result<WorkspaceStatus, String> {
+    let workspace = PathBuf::from(workspace_path);
+    if !workspace.is_dir() {
+        return Err(format!("A pasta '{}' não existe.", workspace.display()));
+    }
+
+    // Ensure base folders exist without touching existing contents
+    fs::create_dir_all(emulators_dir(&workspace))
+        .map_err(|e| format!("Erro ao garantir .emulators/: {}", e))?;
+    fs::create_dir_all(covers_dir(&workspace))
+        .map_err(|e| format!("Erro ao garantir .metadata/covers/: {}", e))?;
+
+    let now = Utc::now().to_rfc3339();
+    let mut manifest = if manifest_path(&workspace).exists() {
+        load_manifest(&workspace)?
+    } else {
+        LibraryManifest {
+            app: "ZeroLauncher".to_string(),
+            schema_version: 1,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            installed_emulators: HashMap::new(),
+        }
+    };
+
+    // Auto-discover any emulators already present in .emulators/<id>/
+    if let Ok(catalog) = load_embedded_catalog() {
+        let mut changed = false;
+        for emu in &catalog.emulators {
+            let emu_dir = emulators_dir(&workspace).join(&emu.id);
+            if emu_dir.is_dir() {
+                if let Some(exe_path) = find_emulator_executable(&emu_dir, emu) {
+                    let rel_exe = exe_path
+                        .strip_prefix(&workspace)
+                        .ok()
+                        .map(|p| p.to_string_lossy().to_string());
+
+                    // Re-apply portable save redirection in case the library was moved to a new drive
+                    let _ = ensure_console_directories(&workspace, &emu.id);
+                    let saves_ok = configure_emulator_saves(&workspace, &emu.id, &emu_dir).is_ok();
+
+                    let entry = manifest
+                        .installed_emulators
+                        .entry(emu.id.clone())
+                        .or_insert_with(|| InstalledEmulatorInfo {
+                            id: emu.id.clone(),
+                            version: "local".to_string(),
+                            installed_at: now.clone(),
+                            executable_rel_path: rel_exe.clone(),
+                            saves_configured: saves_ok,
+                        });
+                    entry.executable_rel_path = rel_exe;
+                    entry.saves_configured = saves_ok;
+                    changed = true;
+                }
+            }
+        }
+        if changed || !manifest_path(&workspace).exists() {
+            manifest.updated_at = Utc::now().to_rfc3339();
+            save_manifest(&workspace, &manifest)?;
+        }
+    }
+
+    if !cache_path(&workspace).exists() {
+        let cache = LibraryCache {
+            schema_version: 1,
+            updated_at: Utc::now().to_rfc3339(),
+            games: Vec::new(),
+        };
+        save_library_cache(&workspace, &cache)?;
+    }
+
+    validate_workspace(workspace_path)
+}
+
+pub fn validate_workspace(workspace_path: &str) -> Result<WorkspaceStatus, String> {
+    let workspace = PathBuf::from(workspace_path);
+    if !workspace.is_dir() {
+        return Ok(WorkspaceStatus {
+            valid: false,
+            path: workspace_path.to_string(),
+            manifest: None,
+            existing_consoles: Vec::new(),
+            game_count: 0,
+            error: Some("Pasta da biblioteca não encontrada ou movida.".to_string()),
+        });
+    }
+
+    if !manifest_path(&workspace).is_file() {
+        return Ok(WorkspaceStatus {
+            valid: false,
+            path: workspace_path.to_string(),
+            manifest: None,
+            existing_consoles: detect_existing_consoles(&workspace),
+            game_count: 0,
+            error: Some(format!(
+                "Arquivo identificador '{}' não encontrado nesta pasta.",
+                MANIFEST_FILENAME
+            )),
+        });
+    }
+
+    match load_manifest(&workspace) {
+        Ok(manifest) => {
+            let cache = load_library_cache(&workspace).unwrap_or(LibraryCache {
+                schema_version: 1,
+                updated_at: Utc::now().to_rfc3339(),
+                games: Vec::new(),
+            });
+            Ok(WorkspaceStatus {
+                valid: true,
+                path: workspace_path.to_string(),
+                manifest: Some(manifest),
+                existing_consoles: detect_existing_consoles(&workspace),
+                game_count: cache.games.len(),
+                error: None,
+            })
+        }
+        Err(err) => Ok(WorkspaceStatus {
+            valid: false,
+            path: workspace_path.to_string(),
+            manifest: None,
+            existing_consoles: Vec::new(),
+            game_count: 0,
+            error: Some(err),
+        }),
+    }
+}

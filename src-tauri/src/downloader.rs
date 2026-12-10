@@ -1,0 +1,646 @@
+use crate::models::{
+    DownloadProgressEvent, EmulatorCatalogEntry, InstalledEmulatorInfo, ReleaseCheckResult,
+};
+use crate::saves::configure_emulator_saves;
+use crate::workspace::{
+    emulators_dir, ensure_console_directories, load_library_cache, load_manifest,
+    save_library_cache, save_manifest,
+};
+use chrono::Utc;
+use futures_util::StreamExt;
+use regex::Regex;
+use serde::Deserialize;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+use walkdir::WalkDir;
+
+#[derive(Debug, Deserialize)]
+struct GenericRelease {
+    tag_name: Option<String>,
+    name: Option<String>,
+    #[serde(default)]
+    assets: Vec<GenericAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GenericAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DolphinUpdateResponse {
+    version: Option<String>,
+    shortrev: Option<String>,
+}
+
+pub struct ResolvedRelease {
+    pub version: String,
+    pub download_url: String,
+    pub filename: String,
+}
+
+fn build_http_client(github_token: Option<&str>) -> Result<reqwest::Client, String> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Some(token) = github_token {
+        let t = token.trim();
+        if !t.is_empty() {
+            if let Ok(val) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", t)) {
+                headers.insert(reqwest::header::AUTHORIZATION, val);
+            }
+        }
+    }
+
+    reqwest::Client::builder()
+        .user_agent("ZeroLauncher/0.1.0 (Windows x64)")
+        .default_headers(headers)
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|e| format!("Erro ao inicializar cliente HTTP: {}", e))
+}
+
+/// Resolves the latest Windows x64 download URL and version for an emulator entry.
+pub async fn resolve_latest_release(
+    entry: &EmulatorCatalogEntry,
+    github_token: Option<&str>,
+) -> Result<ResolvedRelease, String> {
+    if let Some(ref direct_url) = entry.download_url {
+        let trimmed = direct_url.trim();
+        if !trimmed.is_empty() {
+            let filename = trimmed
+                .rsplit('/')
+                .next()
+                .unwrap_or("emulator.zip")
+                .split('?')
+                .next()
+                .unwrap_or("emulator.zip")
+                .to_string();
+            return Ok(ResolvedRelease {
+                version: entry
+                    .latest_version
+                    .clone()
+                    .unwrap_or_else(|| "latest".to_string()),
+                download_url: trimmed.to_string(),
+                filename,
+            });
+        }
+    }
+
+    let client = build_http_client(github_token)?;
+    let pattern = Regex::new(&entry.asset_pattern)
+        .map_err(|e| format!("Regex de asset inválido '{}': {}", entry.asset_pattern, e))?;
+
+    match entry.source_type.as_str() {
+        "github" => {
+            let url = format!(
+                "https://api.github.com/repos/{}/releases?per_page=10",
+                entry.repo
+            );
+            let resp = client
+                .get(&url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao consultar GitHub ({}): {}", entry.repo, e))?;
+
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "GitHub retornou HTTP {} para {}. (Dica: adicione um GitHub Token ou catalog.json nas Configurações se atingir rate limit.)",
+                    resp.status(),
+                    entry.repo
+                ));
+            }
+
+            let releases = resp
+                .json::<Vec<GenericRelease>>()
+                .await
+                .map_err(|e| format!("Erro ao ler releases do GitHub: {}", e))?;
+
+            for rel in releases {
+                for asset in rel.assets {
+                    if pattern.is_match(&asset.name) {
+                        let version = rel
+                            .tag_name
+                            .or(rel.name)
+                            .unwrap_or_else(|| "latest".to_string());
+                        return Ok(ResolvedRelease {
+                            version,
+                            download_url: asset.browser_download_url,
+                            filename: asset.name,
+                        });
+                    }
+                }
+            }
+
+            Err(format!(
+                "Nenhum pacote Windows x64 compatível encontrado nas releases de {}.",
+                entry.repo
+            ))
+        }
+        "dolphin" => {
+            let api_url = entry
+                .api_base
+                .as_deref()
+                .unwrap_or("https://dolphin-emu.org/update/latest/beta");
+            let resp = client
+                .get(api_url)
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao consultar feed oficial do Dolphin: {}", e))?;
+
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "Feed oficial do Dolphin retornou HTTP {}.",
+                    resp.status()
+                ));
+            }
+
+            let data = resp
+                .json::<DolphinUpdateResponse>()
+                .await
+                .map_err(|e| format!("Erro ao ler JSON do Dolphin: {}", e))?;
+
+            let version = data
+                .version
+                .or(data.shortrev)
+                .ok_or_else(|| "Versão não encontrada no feed oficial do Dolphin.".to_string())?;
+            let filename = format!("dolphin-{}-x64.7z", version);
+            let download_url = format!(
+                "https://dl.dolphin-emu.org/releases/{}/{}",
+                version, filename
+            );
+
+            Ok(ResolvedRelease {
+                version,
+                download_url,
+                filename,
+            })
+        }
+        "forgejo" => {
+            let base = entry
+                .api_base
+                .as_deref()
+                .ok_or_else(|| "api_base ausente para fonte forgejo.".to_string())?;
+            let url = format!(
+                "{}/repos/{}/releases/latest",
+                base.trim_end_matches('/'),
+                entry.repo
+            );
+            let resp = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao consultar releases de {}: {}", entry.name, e))?;
+
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "Servidor de releases de {} retornou HTTP {}.",
+                    entry.name,
+                    resp.status()
+                ));
+            }
+
+            let rel = resp
+                .json::<GenericRelease>()
+                .await
+                .map_err(|e| format!("Erro ao ler JSON de releases de {}: {}", entry.name, e))?;
+
+            for asset in rel.assets {
+                if pattern.is_match(&asset.name) {
+                    let version = rel
+                        .tag_name
+                        .or(rel.name)
+                        .unwrap_or_else(|| "latest".to_string());
+                    return Ok(ResolvedRelease {
+                        version,
+                        download_url: asset.browser_download_url,
+                        filename: asset.name,
+                    });
+                }
+            }
+
+            Err(format!(
+                "Nenhum pacote Windows x64 compatível encontrado para {}.",
+                entry.name
+            ))
+        }
+        other => Err(format!("Tipo de fonte não suportado: '{}'", other)),
+    }
+}
+
+pub async fn check_emulator_update(
+    entry: &EmulatorCatalogEntry,
+    installed_version: Option<&str>,
+    github_token: Option<&str>,
+) -> ReleaseCheckResult {
+    match resolve_latest_release(entry, github_token).await {
+        Ok(rel) => {
+            let update_available = match installed_version {
+                Some(curr) => curr != rel.version,
+                None => false,
+            };
+            ReleaseCheckResult {
+                emulator_id: entry.id.clone(),
+                latest_version: Some(rel.version),
+                download_url: Some(rel.download_url),
+                update_available,
+                error: None,
+            }
+        }
+        Err(err) => ReleaseCheckResult {
+            emulator_id: entry.id.clone(),
+            latest_version: None,
+            download_url: None,
+            update_available: false,
+            error: Some(err),
+        },
+    }
+}
+
+fn emit_progress(
+    app: &AppHandle,
+    emulator_id: &str,
+    phase: &str,
+    downloaded: u64,
+    total: Option<u64>,
+    percent: f64,
+    message: &str,
+) {
+    let _ = app.emit(
+        "emulator-download-progress",
+        DownloadProgressEvent {
+            emulator_id: emulator_id.to_string(),
+            phase: phase.to_string(),
+            downloaded_bytes: downloaded,
+            total_bytes: total,
+            percent,
+            message: message.to_string(),
+        },
+    );
+}
+
+fn extract_zip_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
+    let file = File::open(archive_path)
+        .map_err(|e| format!("Erro ao abrir arquivo ZIP: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Arquivo ZIP inválido ou corrompido: {}", e))?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Erro ao ler item do ZIP: {}", e))?;
+        let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let out_path = dst_dir.join(rel_path);
+
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out_file = File::create(&out_path)
+                .map_err(|e| format!("Erro ao extrair '{}': {}", out_path.display(), e))?;
+            std::io::copy(&mut entry, &mut out_file)
+                .map_err(|e| format!("Erro ao copiar '{}': {}", out_path.display(), e))?;
+        }
+    }
+
+    Ok(())
+}
+
+fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
+    sevenz_rust::decompress_file(archive_path, dst_dir)
+        .map_err(|e| format!("Erro ao extrair arquivo .7z: {}", e))
+}
+
+fn copy_dir_overlay(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_overlay(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path).map_err(|e| {
+                format!(
+                    "Erro ao instalar arquivo '{}': {}",
+                    dst_path.display(),
+                    e
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// If an extracted archive wrapped everything in a single root folder, returns that inner folder.
+fn unwrap_single_root_dir(dir: &Path) -> PathBuf {
+    if let Ok(entries) = fs::read_dir(dir) {
+        let items: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        if items.len() == 1 && items[0].is_dir() {
+            return items[0].clone();
+        }
+    }
+    dir.to_path_buf()
+}
+
+/// Finds the emulator executable inside `emu_dir`, checking the exact expected name
+/// first and then falling back to substring matches so upstream renames don't break launching.
+pub fn find_emulator_executable(
+    emu_dir: &Path,
+    entry: &EmulatorCatalogEntry,
+) -> Option<PathBuf> {
+    if !emu_dir.is_dir() {
+        return None;
+    }
+
+    let direct = emu_dir.join(&entry.executable_name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+
+    let expected_lower = entry.executable_name.to_lowercase();
+    let mut fallback_match: Option<PathBuf> = None;
+
+    for item in WalkDir::new(emu_dir)
+        .max_depth(3)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if !item.file_type().is_file() {
+            continue;
+        }
+        let Some(fname) = item.path().file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let fname_lower = fname.to_lowercase();
+        if !fname_lower.ends_with(".exe") {
+            continue;
+        }
+
+        if fname_lower == expected_lower {
+            return Some(item.into_path());
+        }
+
+        if fallback_match.is_none() {
+            for fb in &entry.executable_fallbacks {
+                let fb_lower = fb.to_lowercase();
+                if fname_lower == fb_lower || fname_lower.contains(&fb_lower) {
+                    fallback_match = Some(item.into_path());
+                    break;
+                }
+            }
+        }
+    }
+
+    fallback_match
+}
+
+/// Downloads, extracts, creates on-demand `<console>/games/` and `<console>/saves/`,
+/// configures portable save redirection, and records installation in `zerolauncher-library.json`.
+pub async fn install_or_update_emulator(
+    app: &AppHandle,
+    workspace: &Path,
+    entry: &EmulatorCatalogEntry,
+    github_token: Option<&str>,
+) -> Result<InstalledEmulatorInfo, String> {
+    emit_progress(
+        app,
+        &entry.id,
+        "resolving",
+        0,
+        None,
+        2.0,
+        &format!("Buscando última versão oficial de {}...", entry.name),
+    );
+
+    let resolved = resolve_latest_release(entry, github_token).await?;
+
+    emit_progress(
+        app,
+        &entry.id,
+        "downloading",
+        0,
+        None,
+        5.0,
+        &format!("Baixando {} ({})...", entry.name, resolved.version),
+    );
+
+    let client = build_http_client(github_token)?;
+    let resp = client
+        .get(&resolved.download_url)
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao baixar {}: {}", entry.name, e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Download de {} falhou com HTTP {}.",
+            entry.name,
+            resp.status()
+        ));
+    }
+
+    let total_bytes = resp.content_length();
+    let temp_root = std::env::temp_dir().join(format!(
+        "zerolauncher_install_{}_{}",
+        entry.id,
+        Utc::now().timestamp_millis()
+    ));
+    fs::create_dir_all(&temp_root).map_err(|e| e.to_string())?;
+
+    let archive_path = temp_root.join(&resolved.filename);
+    let mut out_file = File::create(&archive_path)
+        .map_err(|e| format!("Erro ao criar arquivo temporário: {}", e))?;
+
+    let mut downloaded: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    let mut last_emit = Instant::now();
+
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| format!("Erro durante download: {}", e))?;
+        out_file
+            .write_all(&chunk)
+            .map_err(|e| format!("Erro ao gravar arquivo baixado: {}", e))?;
+        downloaded += chunk.len() as u64;
+
+        if last_emit.elapsed() >= Duration::from_millis(80) {
+            let pct = match total_bytes {
+                Some(total) if total > 0 => 5.0 + (downloaded as f64 / total as f64) * 75.0,
+                _ => 40.0,
+            };
+            emit_progress(
+                app,
+                &entry.id,
+                "downloading",
+                downloaded,
+                total_bytes,
+                pct,
+                &format!(
+                    "Baixando {} ({:.1} MB{})...",
+                    entry.name,
+                    downloaded as f64 / (1024.0 * 1024.0),
+                    total_bytes
+                        .map(|t| format!(" / {:.1} MB", t as f64 / (1024.0 * 1024.0)))
+                        .unwrap_or_default()
+                ),
+            );
+            last_emit = Instant::now();
+        }
+    }
+    drop(out_file);
+
+    emit_progress(
+        app,
+        &entry.id,
+        "extracting",
+        downloaded,
+        total_bytes,
+        82.0,
+        &format!("Extraindo {}...", resolved.filename),
+    );
+
+    let staging_dir = temp_root.join("extracted");
+    fs::create_dir_all(&staging_dir).map_err(|e| e.to_string())?;
+
+    let lower_name = resolved.filename.to_lowercase();
+    let archive_clone = archive_path.clone();
+    let staging_clone = staging_dir.clone();
+
+    tokio::task::spawn_blocking(move || {
+        if lower_name.ends_with(".7z") {
+            extract_7z_archive(&archive_clone, &staging_clone)
+        } else if lower_name.ends_with(".zip") {
+            extract_zip_archive(&archive_clone, &staging_clone)
+        } else {
+            Err(format!("Formato de arquivo não suportado: {}", lower_name))
+        }
+    })
+    .await
+    .map_err(|e| format!("Erro interno na extração: {}", e))??;
+
+    let payload_root = unwrap_single_root_dir(&staging_dir);
+    let emu_dir = emulators_dir(workspace).join(&entry.id);
+    fs::create_dir_all(&emu_dir).map_err(|e| e.to_string())?;
+
+    // Overlay extracted files into .emulators/<id>/ (preserves existing bios/ and user config)
+    copy_dir_overlay(&payload_root, &emu_dir)?;
+
+    // Cleanup temporary staging directory
+    let _ = fs::remove_dir_all(&temp_root);
+
+    emit_progress(
+        app,
+        &entry.id,
+        "configuring",
+        downloaded,
+        total_bytes,
+        93.0,
+        &format!(
+            "Criando pastas {}/games e {}/saves e configurando modo portátil...",
+            entry.id, entry.id
+        ),
+    );
+
+    // On-demand idempotent creation of <console>/games/ and <console>/saves/
+    ensure_console_directories(workspace, &entry.id)?;
+
+    // Configure portable.txt / .ini / Directory Junctions
+    configure_emulator_saves(workspace, &entry.id, &emu_dir)?;
+
+    let exe_rel = find_emulator_executable(&emu_dir, entry)
+        .and_then(|p| p.strip_prefix(workspace).ok().map(|r| r.to_string_lossy().to_string()));
+
+    let info = InstalledEmulatorInfo {
+        id: entry.id.clone(),
+        version: resolved.version.clone(),
+        installed_at: Utc::now().to_rfc3339(),
+        executable_rel_path: exe_rel,
+        saves_configured: true,
+    };
+
+    let mut manifest = load_manifest(workspace)?;
+    manifest
+        .installed_emulators
+        .insert(entry.id.clone(), info.clone());
+    manifest.updated_at = Utc::now().to_rfc3339();
+    save_manifest(workspace, &manifest)?;
+
+    emit_progress(
+        app,
+        &entry.id,
+        "completed",
+        downloaded,
+        total_bytes,
+        100.0,
+        &format!("{} ({}) instalado e configurado!", entry.name, resolved.version),
+    );
+
+    Ok(info)
+}
+
+/// Launches a game via its configured emulator executable and CLI arguments,
+/// then records play_count and last_played in library-cache.json.
+pub fn launch_game_process(
+    workspace: &Path,
+    game_id: &str,
+    entry: &EmulatorCatalogEntry,
+) -> Result<(), String> {
+    let mut cache = load_library_cache(workspace)?;
+    let game_idx = cache
+        .games
+        .iter()
+        .position(|g| g.id == game_id)
+        .ok_or_else(|| "Jogo não encontrado na biblioteca.".to_string())?;
+
+    let rom_path = PathBuf::from(&cache.games[game_idx].rom_full_path);
+    if !rom_path.is_file() {
+        return Err(format!(
+            "Arquivo da ROM não encontrado em '{}'. Tente escanear os jogos novamente.",
+            rom_path.display()
+        ));
+    }
+
+    let emu_dir = emulators_dir(workspace).join(&entry.id);
+    let exe_path = find_emulator_executable(&emu_dir, entry).ok_or_else(|| {
+        format!(
+            "Emulador {} não está instalado. Abra o gerenciador de Emuladores para instalá-lo com 1 clique.",
+            entry.name
+        )
+    })?;
+
+    // Ensure saves redirection is active right before launching
+    let _ = ensure_console_directories(workspace, &entry.id);
+    let _ = configure_emulator_saves(workspace, &entry.id, &emu_dir);
+
+    let rom_str = rom_path.to_string_lossy().to_string();
+    let args: Vec<String> = entry
+        .launch_args
+        .iter()
+        .map(|arg| arg.replace("{rom_path}", &rom_str))
+        .collect();
+
+    let mut cmd = Command::new(&exe_path);
+    cmd.args(&args);
+    if let Some(exe_parent) = exe_path.parent() {
+        cmd.current_dir(exe_parent);
+    }
+
+    cmd.spawn()
+        .map_err(|e| format!("Falha ao iniciar {}: {}", entry.name, e))?;
+
+    // Update play telemetry in cache
+    cache.games[game_idx].play_count += 1;
+    cache.games[game_idx].last_played = Some(Utc::now().to_rfc3339());
+    cache.updated_at = Utc::now().to_rfc3339();
+    save_library_cache(workspace, &cache)?;
+
+    Ok(())
+}

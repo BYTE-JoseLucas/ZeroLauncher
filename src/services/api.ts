@@ -1,0 +1,189 @@
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { load } from "@tauri-apps/plugin-store";
+import {
+  DEFAULT_METADATA_SETTINGS,
+  type EmulatorStatus,
+  type GameEntry,
+  type InstalledEmulatorInfo,
+  type MetadataSettings,
+  type ReleaseCheckResult,
+  type ScanResult,
+  type UpdateGamePayload,
+  type WorkspaceStatus,
+} from "@/types";
+
+const STORE_FILE = "settings.json";
+
+async function getStore() {
+  return load(STORE_FILE, { autoSave: true });
+}
+
+export async function getSavedWorkspacePath(): Promise<string | null> {
+  try {
+    const store = await getStore();
+    const val = await store.get<string>("workspace_path");
+    return val && val.trim().length > 0 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWorkspacePath(path: string | null): Promise<void> {
+  const store = await getStore();
+  if (path) {
+    await store.set("workspace_path", path);
+  } else {
+    await store.delete("workspace_path");
+  }
+  await store.save();
+}
+
+export async function loadMetadataSettings(): Promise<MetadataSettings> {
+  try {
+    const store = await getStore();
+    const saved = await store.get<Partial<MetadataSettings>>("metadata_settings");
+    return { ...DEFAULT_METADATA_SETTINGS, ...(saved ?? {}) };
+  } catch {
+    return { ...DEFAULT_METADATA_SETTINGS };
+  }
+}
+
+export async function saveMetadataSettings(settings: MetadataSettings): Promise<void> {
+  const store = await getStore();
+  await store.set("metadata_settings", settings);
+  await store.save();
+}
+
+export async function pickFolderDialog(title: string): Promise<string | null> {
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickCoverImageDialog(): Promise<string | null> {
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    title: "Selecionar imagem de capa",
+    filters: [
+      {
+        name: "Imagens",
+        extensions: ["png", "jpg", "jpeg", "webp"],
+      },
+    ],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export function getCoverImageUrl(coverFullPath: string | null, cacheBust?: number): string | null {
+  if (!coverFullPath) return null;
+  const base = convertFileSrc(coverFullPath);
+  return cacheBust ? `${base}?v=${cacheBust}` : base;
+}
+
+export const api = {
+  validateWorkspace: (workspacePath: string) =>
+    invoke<WorkspaceStatus>("validate_workspace", { workspacePath }),
+
+  createWorkspace: (workspacePath: string) =>
+    invoke<WorkspaceStatus>("create_workspace", { workspacePath }),
+
+  loadWorkspace: (workspacePath: string) =>
+    invoke<WorkspaceStatus>("load_workspace", { workspacePath }),
+
+  getEmulatorsStatus: (workspacePath: string, catalogUrl?: string) =>
+    invoke<EmulatorStatus[]>("get_emulators_status", {
+      workspacePath,
+      catalogUrl: catalogUrl || null,
+    }),
+
+  checkEmulatorUpdate: (
+    workspacePath: string,
+    emulatorId: string,
+    catalogUrl?: string,
+    githubToken?: string
+  ) =>
+    invoke<ReleaseCheckResult>("check_emulator_update", {
+      workspacePath,
+      emulatorId,
+      catalogUrl: catalogUrl || null,
+      githubToken: githubToken || null,
+    }),
+
+  installEmulator: (
+    workspacePath: string,
+    emulatorId: string,
+    catalogUrl?: string,
+    githubToken?: string
+  ) =>
+    invoke<InstalledEmulatorInfo>("install_emulator", {
+      workspacePath,
+      emulatorId,
+      catalogUrl: catalogUrl || null,
+      githubToken: githubToken || null,
+    }),
+
+  reconfigureSaves: (workspacePath: string, emulatorId: string) =>
+    invoke<void>("reconfigure_saves", { workspacePath, emulatorId }),
+
+  getCachedGames: (workspacePath: string) =>
+    invoke<GameEntry[]>("get_cached_games", { workspacePath }),
+
+  scanGames: (workspacePath: string, catalogUrl?: string) =>
+    invoke<ScanResult>("scan_games", {
+      workspacePath,
+      catalogUrl: catalogUrl || null,
+    }),
+
+  launchGame: (
+    workspacePath: string,
+    gameId: string,
+    consoleId: string,
+    catalogUrl?: string
+  ) =>
+    invoke<void>("launch_game", {
+      workspacePath,
+      gameId,
+      consoleId,
+      catalogUrl: catalogUrl || null,
+    }),
+
+  fetchGameMetadata: (
+    workspacePath: string,
+    gameId: string,
+    settings: MetadataSettings
+  ) =>
+    invoke<GameEntry>("fetch_game_metadata", {
+      workspacePath,
+      gameId,
+      settings,
+    }),
+
+  fetchAllMetadata: (
+    workspacePath: string,
+    settings: MetadataSettings,
+    onlyMissing: boolean
+  ) =>
+    invoke<GameEntry[]>("fetch_all_metadata", {
+      workspacePath,
+      settings,
+      onlyMissing,
+    }),
+
+  updateGameMetadata: (workspacePath: string, payload: UpdateGamePayload) =>
+    invoke<GameEntry>("update_game_metadata", { workspacePath, payload }),
+
+  setGameCover: (workspacePath: string, gameId: string, sourceImagePath: string) =>
+    invoke<GameEntry>("set_game_cover", {
+      workspacePath,
+      gameId,
+      sourceImagePath,
+    }),
+
+  openPathInExplorer: (path: string) =>
+    invoke<void>("open_path_in_explorer", { path }),
+};
