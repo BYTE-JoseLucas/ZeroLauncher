@@ -6,6 +6,7 @@ interface UseGamepadNavigationOptions {
   enabled: boolean;
   hasOpenDetailModal: boolean;
   selectedConsole: ConsoleFilter;
+  consoleTabs?: ConsoleFilter[];
   onSelectConsole: (consoleId: ConsoleFilter) => void;
   onCloseDetailModal: () => void;
   onPlaySelectedGame: () => void;
@@ -19,6 +20,7 @@ export function useGamepadNavigation({
   enabled,
   hasOpenDetailModal,
   selectedConsole,
+  consoleTabs,
   onSelectConsole,
   onCloseDetailModal,
   onPlaySelectedGame,
@@ -26,6 +28,7 @@ export function useGamepadNavigation({
   const stateRef = useRef({
     hasOpenDetailModal,
     selectedConsole,
+    consoleTabs,
     onSelectConsole,
     onCloseDetailModal,
     onPlaySelectedGame,
@@ -33,6 +36,7 @@ export function useGamepadNavigation({
   stateRef.current = {
     hasOpenDetailModal,
     selectedConsole,
+    consoleTabs,
     onSelectConsole,
     onCloseDetailModal,
     onPlaySelectedGame,
@@ -45,17 +49,19 @@ export function useGamepadNavigation({
     let lastMoveTs = 0;
     const prevButtons: Record<number, boolean> = {};
 
-    const moveCardFocus = (delta: number) => {
-      const cards = Array.from(
+    const moveRowFocus = (delta: number) => {
+      const rows = Array.from(
         document.querySelectorAll<HTMLElement>("[data-game-card='true']")
       );
-      if (cards.length === 0) return;
+      if (rows.length === 0) return;
       const activeEl = document.activeElement as HTMLElement | null;
-      const idx = activeEl ? cards.indexOf(activeEl) : -1;
-      let nextIdx = idx === -1 ? 0 : idx + delta;
-      nextIdx = Math.max(0, Math.min(cards.length - 1, nextIdx));
-      cards[nextIdx]?.focus();
-      cards[nextIdx]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      const idx = activeEl ? rows.indexOf(activeEl) : -1;
+      const nextIdx =
+        idx === -1
+          ? 0
+          : (idx + delta + rows.length) % rows.length;
+      rows[nextIdx]?.focus();
+      rows[nextIdx]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     };
 
     const tick = (now: number) => {
@@ -74,26 +80,30 @@ export function useGamepadNavigation({
 
         // L1 (4) / R1 (5): cycle console tabs when no modal is open
         if (!st.hasOpenDetailModal) {
+          const tabs =
+            st.consoleTabs && st.consoleTabs.length > 0
+              ? st.consoleTabs
+              : ([...CONSOLE_ORDER] as ConsoleFilter[]);
           if (justPressed(4)) {
-            const curIdx = CONSOLE_ORDER.indexOf(st.selectedConsole);
-            const prevIdx = (curIdx - 1 + CONSOLE_ORDER.length) % CONSOLE_ORDER.length;
-            st.onSelectConsole(CONSOLE_ORDER[prevIdx]);
+            const curIdx = Math.max(0, tabs.indexOf(st.selectedConsole));
+            const prevIdx = (curIdx - 1 + tabs.length) % tabs.length;
+            st.onSelectConsole(tabs[prevIdx]);
           }
           if (justPressed(5)) {
-            const curIdx = CONSOLE_ORDER.indexOf(st.selectedConsole);
-            const nextIdx = (curIdx + 1) % CONSOLE_ORDER.length;
-            st.onSelectConsole(CONSOLE_ORDER[nextIdx]);
+            const curIdx = Math.max(0, tabs.indexOf(st.selectedConsole));
+            const nextIdx = (curIdx + 1) % tabs.length;
+            st.onSelectConsole(tabs[nextIdx]);
           }
         }
 
-        // Cross / A (0): open highlighted card or launch game in modal
+        // Cross / A (0): launch highlighted row or launch game in drawer
         if (justPressed(0)) {
           if (st.hasOpenDetailModal) {
             st.onPlaySelectedGame();
           } else {
             const activeEl = document.activeElement as HTMLElement | null;
             if (activeEl?.dataset.gameCard === "true") {
-              activeEl.click();
+              activeEl.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
             } else {
               const first = document.querySelector<HTMLElement>("[data-game-card='true']");
               first?.focus();
@@ -101,31 +111,22 @@ export function useGamepadNavigation({
           }
         }
 
-        // Circle / B (1): close detail modal
+        // Circle / B (1): close detail drawer
         if (justPressed(1) && st.hasOpenDetailModal) {
           st.onCloseDetailModal();
         }
 
-        // D-Pad / Left Stick grid navigation (throttled every 170ms)
-        if (!st.hasOpenDetailModal && now - lastMoveTs > 170) {
-          const axX = pad.axes[0] ?? 0;
+        // D-Pad / Left Stick list navigation (throttled every 160ms)
+        if (!st.hasOpenDetailModal && now - lastMoveTs > 160) {
           const axY = pad.axes[1] ?? 0;
-          const left = isPressed(14) || axX < -0.55;
-          const right = isPressed(15) || axX > 0.55;
           const up = isPressed(12) || axY < -0.55;
           const down = isPressed(13) || axY > 0.55;
 
-          if (left) {
-            moveCardFocus(-1);
-            lastMoveTs = now;
-          } else if (right) {
-            moveCardFocus(1);
-            lastMoveTs = now;
-          } else if (up) {
-            moveCardFocus(-4);
+          if (up) {
+            moveRowFocus(-1);
             lastMoveTs = now;
           } else if (down) {
-            moveCardFocus(4);
+            moveRowFocus(1);
             lastMoveTs = now;
           }
         }

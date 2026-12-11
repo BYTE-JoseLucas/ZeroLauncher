@@ -96,6 +96,38 @@ pub async fn resolve_latest_release(
 
     match entry.source_type.as_str() {
         "github" => {
+            // 1. Prefer /releases/latest first (repos like RPCS3/rpcs3-binaries-win publish
+            //    the newest release as `latest` while /releases may list older tags first).
+            let latest_url = format!(
+                "https://api.github.com/repos/{}/releases/latest",
+                entry.repo
+            );
+            if let Ok(latest_resp) = client
+                .get(&latest_url)
+                .header("Accept", "application/vnd.github+json")
+                .send()
+                .await
+            {
+                if latest_resp.status().is_success() {
+                    if let Ok(rel) = latest_resp.json::<GenericRelease>().await {
+                        for asset in rel.assets {
+                            if pattern.is_match(&asset.name) {
+                                let version = rel
+                                    .tag_name
+                                    .or(rel.name)
+                                    .unwrap_or_else(|| "latest".to_string());
+                                return Ok(ResolvedRelease {
+                                    version,
+                                    download_url: asset.browser_download_url,
+                                    filename: asset.name,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Fallback to recent releases list (handles pre-release / nightly / continuous tags)
             let url = format!(
                 "https://api.github.com/repos/{}/releases?per_page=10",
                 entry.repo

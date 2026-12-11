@@ -652,31 +652,62 @@ fn url_extension_without_query(url: &str) -> &str {
         .unwrap_or("")
 }
 
-fn is_wikipedia_title_relevant(query_title: &str, wiki_title: &str) -> bool {
+fn wikipedia_title_score(query_title: &str, wiki_title: &str) -> i32 {
     let q_norm = normalize_for_match(query_title);
     let w_norm = normalize_for_match(wiki_title);
     if q_norm.is_empty() || w_norm.is_empty() {
-        return false;
+        return 0;
     }
     let w_lower = wiki_title.to_lowercase();
     if w_lower.contains("disambiguation") || w_lower.starts_with("list of ") {
-        return false;
+        return 0;
     }
 
+    if q_norm == w_norm {
+        return 1000;
+    }
+    if w_norm.starts_with(&q_norm) || q_norm.starts_with(&w_norm) {
+        return 850;
+    }
+
+    let is_stopword = |w: &str| matches!(w, "of" | "the" | "and" | "in" | "to" | "for" | "on" | "at");
     let q_words: Vec<&str> = q_norm
         .split_whitespace()
-        .filter(|w| w.len() >= 2)
+        .filter(|w| w.len() >= 2 && !is_stopword(w))
         .collect();
-    if q_words.is_empty() {
-        return false;
+    let w_words: Vec<&str> = w_norm
+        .split_whitespace()
+        .filter(|w| w.len() >= 2 && !is_stopword(w))
+        .collect();
+    if q_words.is_empty() || w_words.is_empty() {
+        return 0;
     }
-    let matches = q_words
-        .iter()
-        .filter(|qw| w_norm.split_whitespace().any(|ww| ww == **qw || ww.starts_with(*qw)))
-        .count();
 
-    // Require at least 50% of meaningful words (or >= 2 words) to overlap
-    matches >= 2 || (matches * 2 >= q_words.len() && matches >= 1)
+    // Reject if query specifies a distinct sequel number missing from Wikipedia title
+    let q_nums = extract_number_tokens(&q_norm);
+    let w_nums = extract_number_tokens(&w_norm);
+    if !q_nums.is_empty() && !q_nums.iter().all(|n| w_nums.contains(n)) {
+        return 0;
+    }
+
+    let matched = q_words
+        .iter()
+        .filter(|qw| w_words.iter().any(|ww| ww == *qw))
+        .count();
+    let ratio_q = matched as f64 / q_words.len() as f64;
+    let ratio_w = matched as f64 / w_words.len() as f64;
+
+    // Require strong overlap on query words (prevents "Zelda - Echoes of Wisdom" matching "Zelda - Ocarina of Time")
+    if ratio_q < 0.65 {
+        return 0;
+    }
+
+    ((ratio_q * 500.0) + (ratio_w * 300.0)) as i32
+}
+
+#[cfg(test)]
+fn is_wikipedia_title_relevant(query_title: &str, wiki_title: &str) -> bool {
+    wikipedia_title_score(query_title, wiki_title) > 0
 }
 
 /// Provider 4: Libretro Named_Titles (official game title screen fallback) + Satellaview for SNES `BS ` ROMs
@@ -752,22 +783,277 @@ async fn query_libretro_secondary_art(
     None
 }
 
-/// Provider 5: Wikipedia / Wikimedia API (zero API key required! Great fallback for Switch,
-/// Japanese exclusives, hacks, and rare ROMs).
-async fn query_wikipedia_cover(
+fn is_video_game_wikipedia_page(extract: &str, categories: &[String]) -> bool {
+    let lower_extract = extract.to_lowercase();
+    let lower_cats: String = categories
+        .iter()
+        .map(|c| c.to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    let keywords = [
+        "video game",
+        "arcade game",
+        "platform game",
+        "platformer",
+        "role-playing",
+        "shoot 'em up",
+        "scrolling shooter",
+        "beat 'em up",
+        "fighting game",
+        "racing game",
+        "simulation game",
+        "action-adventure",
+        "puzzle game",
+        "sports game",
+        "party game",
+        "super nintendo",
+        "nintendo switch",
+        "playstation",
+        "gamecube",
+        "famicom",
+        "developed by",
+    ];
+
+    keywords
+        .iter()
+        .any(|k| lower_extract.contains(k) || lower_cats.contains(k))
+}
+
+fn classify_genre_from_text(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let rules: &[(&[&str], &str)] = &[
+        (
+            &[
+                "kart racing",
+                "racing video game",
+                "racing game",
+                "sim racing",
+                "rally game",
+                "racing games",
+            ],
+            "Corrida",
+        ),
+        (
+            &[
+                "action role-playing",
+                "tactical role-playing",
+                "role-playing video game",
+                "role-playing game",
+                "action rpg",
+                "jrpg",
+                "role-playing games",
+            ],
+            "RPG",
+        ),
+        (
+            &["beat 'em up", "beat-em-up", "brawler", "hack and slash"],
+            "Beat 'em up",
+        ),
+        (
+            &[
+                "shoot 'em up",
+                "scrolling shooter",
+                "first-person shooter",
+                "third-person shooter",
+                "rail shooter",
+                "run and gun",
+                "run-and-gun",
+                "light gun shooter",
+                "shooter video game",
+                "shooter game",
+                "shooters",
+            ],
+            "Tiro",
+        ),
+        (
+            &["fighting video game", "fighting game", "fighting games"],
+            "Luta",
+        ),
+        (
+            &[
+                "platform video game",
+                "platform game",
+                "platformer",
+                "platform-adventure",
+                "metroidvania",
+                "platformers",
+            ],
+            "Plataforma",
+        ),
+        (
+            &["action-adventure", "action adventure"],
+            "Ação e Aventura",
+        ),
+        (
+            &["party video game", "party game", "party games", "minigame"],
+            "Party",
+        ),
+        (
+            &[
+                "social simulation",
+                "life simulation",
+                "farming simulation",
+                "management simulation",
+                "simulation video game",
+                "simulation game",
+                "simulation games",
+            ],
+            "Simulação",
+        ),
+        (
+            &[
+                "real-time strategy",
+                "turn-based strategy",
+                "strategy video game",
+                "strategy game",
+                "strategy games",
+                "tower defense",
+            ],
+            "Estratégia",
+        ),
+        (
+            &[
+                "puzzle video game",
+                "puzzle game",
+                "puzzle games",
+                "tile-matching",
+                "maze game",
+                "maze video game",
+            ],
+            "Puzzle",
+        ),
+        (
+            &["survival horror", "horror video game", "horror game"],
+            "Terror",
+        ),
+        (
+            &[
+                "sports video game",
+                "sports game",
+                "sports games",
+                "association football",
+                "soccer video game",
+                "basketball video game",
+                "baseball video game",
+                "wrestling video game",
+                "boxing video game",
+                "tennis video game",
+                "golf video game",
+            ],
+            "Esportes",
+        ),
+        (
+            &["rhythm video game", "rhythm game", "music video game"],
+            "Ritmo",
+        ),
+        (
+            &["stealth video game", "stealth game", "stealth games"],
+            "Furtividade",
+        ),
+        (
+            &[
+                "adventure video game",
+                "adventure game",
+                "graphic adventure",
+            ],
+            "Aventura",
+        ),
+        (
+            &["action video game", "action game", "arcade game"],
+            "Ação",
+        ),
+    ];
+
+    for (patterns, label) in rules {
+        if patterns.iter().any(|p| lower.contains(p)) {
+            return Some((*label).to_string());
+        }
+    }
+    None
+}
+
+fn extract_year_from_wikipedia(extract: &str, categories: &[String]) -> Option<String> {
+    // 1. Check opening sentence of extract (e.g. "is a 1993 platform game")
+    let head: String = extract.chars().take(240).collect();
+    for token in head.split(|c: char| !c.is_ascii_digit()) {
+        if token.len() == 4 {
+            if let Ok(year) = token.parse::<u32>() {
+                if (1975..=2029).contains(&year) {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    // 2. Fallback: Wikipedia category "Category:1994 video games"
+    for cat in categories {
+        let lower = cat.to_lowercase();
+        if lower.contains("video games") {
+            for token in lower.split(|c: char| !c.is_ascii_digit()) {
+                if token.len() == 4 {
+                    if let Ok(year) = token.parse::<u32>() {
+                        if (1975..=2029).contains(&year) {
+                            return Some(token.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_developer_from_extract(extract: &str) -> Option<String> {
+    let head: String = extract.chars().take(320).collect();
+    let lower = head.to_lowercase();
+    let markers = ["developed and published by ", "developed by "];
+
+    for marker in markers {
+        if let Some(pos) = lower.find(marker) {
+            let after = &head[pos + marker.len()..];
+            let mut end = after.len();
+            for stop in [
+                " and published",
+                " for the ",
+                " for ",
+                " in ",
+                ".",
+                ",",
+                ";",
+                "(",
+            ] {
+                if let Some(spos) = after.to_lowercase().find(stop) {
+                    if spos < end {
+                        end = spos;
+                    }
+                }
+            }
+            let candidate = after[..end].trim();
+            if candidate.len() >= 2 && candidate.len() <= 48 {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Provider 5: Wikipedia / Wikimedia API (zero API key required! Provides cover fallback
+/// AND rich metadata: PT-BR Genre, Release Year, Developer, and Synopsis across all consoles).
+async fn query_wikipedia_metadata(
     client: &reqwest::Client,
     game: &GameEntry,
     emu: &EmulatorCatalogEntry,
+    require_cover: bool,
 ) -> Option<ScrapedMetadata> {
     let queries = vec![
-        format!("{} {}", game.clean_title, emu.console_full_name),
+        format!("{} {} video game", game.clean_title, emu.console_full_name),
         format!("{} video game", game.clean_title),
         game.clean_title.clone(),
     ];
 
     for query in queries {
         let url = format!(
-            "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrlimit=4&prop=pageimages|extracts&pilicense=any&piprop=thumbnail&pithumbsize=600&exintro=1&explaintext=1&exchars=420&format=json",
+            "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrlimit=5&prop=pageimages|extracts|categories&cllimit=30&pilicense=any&piprop=thumbnail&pithumbsize=600&exintro=1&explaintext=1&exchars=520&format=json",
             urlencoding::encode(&query)
         );
 
@@ -788,42 +1074,78 @@ async fn query_wikipedia_cover(
             continue;
         };
 
-        let mut pages: Vec<&serde_json::Value> = pages_obj.values().collect();
-        pages.sort_by_key(|p| p.get("index").and_then(|i| i.as_u64()).unwrap_or(999));
+        let mut pages: Vec<(i32, &serde_json::Value)> = pages_obj
+            .values()
+            .filter_map(|p| {
+                let page_title = p.get("title").and_then(|t| t.as_str()).unwrap_or("");
+                let score = wikipedia_title_score(&game.clean_title, page_title);
+                if score > 0 { Some((score, p)) } else { None }
+            })
+            .collect();
+        pages.sort_by(|a, b| b.0.cmp(&a.0));
 
-        for page in pages {
-            let page_title = page.get("title").and_then(|t| t.as_str()).unwrap_or("");
-            if !is_wikipedia_title_relevant(&game.clean_title, page_title) {
+        for (_, page) in pages {
+            let extract_str = page
+                .get("extract")
+                .and_then(|e| e.as_str())
+                .map(|s| s.trim())
+                .unwrap_or("");
+
+            let categories: Vec<String> = page
+                .get("categories")
+                .and_then(|c| c.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.get("title").and_then(|t| t.as_str()))
+                        .map(|s| s.to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            // Skip unrelated pages (e.g. Aladdin 1992 Disney film instead of the SNES game)
+            if !is_video_game_wikipedia_page(extract_str, &categories) {
                 continue;
             }
-            let Some(thumb_url) = page
+
+            let thumb_url = page
                 .get("thumbnail")
                 .and_then(|t| t.get("source"))
                 .and_then(|s| s.as_str())
-            else {
-                continue;
-            };
-            let ext = url_extension_without_query(thumb_url).to_lowercase();
-            // Skip SVG icons/diagrams or non-raster images
-            if ext == "svg" || thumb_url.to_lowercase().contains(".svg") {
+                .filter(|u| {
+                    let ext = url_extension_without_query(u).to_lowercase();
+                    ext != "svg" && !u.to_lowercase().contains(".svg")
+                })
+                .map(|s| s.to_string());
+
+            if require_cover && thumb_url.is_none() {
                 continue;
             }
 
-            let description = page
-                .get("extract")
-                .and_then(|e| e.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| s.len() >= 40);
+            // Prefer opening sentence of extract for genre, fallback to categories
+            let lead_sentence: String = extract_str.chars().take(280).collect();
+            let genre = classify_genre_from_text(&lead_sentence)
+                .or_else(|| classify_genre_from_text(extract_str))
+                .or_else(|| classify_genre_from_text(&categories.join(" ")));
 
-            return Some(ScrapedMetadata {
-                title: None,
-                description,
-                cover_url: Some(thumb_url.to_string()),
-                release_year: None,
-                developer: None,
-                genre: None,
-                source: "Wikipedia".to_string(),
-            });
+            let release_year = extract_year_from_wikipedia(extract_str, &categories);
+            let developer = extract_developer_from_extract(extract_str);
+            let description = if extract_str.len() >= 40 {
+                Some(extract_str.to_string())
+            } else {
+                None
+            };
+
+            if require_cover || genre.is_some() || release_year.is_some() || description.is_some() {
+                return Some(ScrapedMetadata {
+                    title: None,
+                    description,
+                    cover_url: thumb_url,
+                    release_year,
+                    developer,
+                    genre,
+                    source: "Wikipedia".to_string(),
+                });
+            }
         }
     }
 
@@ -1057,6 +1379,7 @@ async fn scrape_and_download_cascade(
     libretro_boxart_index: Option<&[String]>,
     extra_indices: &mut HashMap<String, Option<Vec<String>>>,
     need_cover: bool,
+    need_text_meta: bool,
 ) -> (Option<ScrapedMetadata>, Option<String>) {
     let mut best_meta: Option<ScrapedMetadata> = None;
     let mut downloaded_cover: Option<String> = None;
@@ -1132,15 +1455,26 @@ async fn scrape_and_download_cascade(
         }
     }
 
-    // Stage 5: Wikipedia / Wikimedia API (zero-key universal fallback across all consoles & rare ROMs)
-    if need_cover && downloaded_cover.is_none() {
-        if let Some(meta) = query_wikipedia_cover(client, game, emu).await {
-            let cov = if let Some(ref u) = meta.cover_url {
-                download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+    // Stage 5: Wikipedia / Wikimedia API (zero-key cover fallback + Genre / Year / Studio / Synopsis enrichment)
+    let still_needs_cover = need_cover && downloaded_cover.is_none();
+    let still_needs_genre =
+        need_text_meta && best_meta.as_ref().and_then(|m| m.genre.as_ref()).is_none();
+
+    if still_needs_cover || still_needs_genre {
+        if let Some(meta) =
+            query_wikipedia_metadata(client, game, emu, still_needs_cover && !still_needs_genre)
+                .await
+        {
+            let cov = if still_needs_cover {
+                if let Some(ref u) = meta.cover_url {
+                    download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                } else {
+                    None
+                }
             } else {
                 None
             };
-            if cov.is_some() {
+            if cov.is_some() || still_needs_genre {
                 merge_scraped_result(&mut best_meta, &mut downloaded_cover, meta, cov);
             }
         }
@@ -1183,6 +1517,7 @@ pub async fn fetch_metadata_for_game(
         settings,
         libretro_index.as_deref(),
         &mut extra_indices,
+        true,
         true,
     )
     .await;
@@ -1239,10 +1574,11 @@ pub async fn fetch_missing_metadata_batch(
         .filter(|(_, g)| {
             if only_missing {
                 let missing_cover = g.cover_file.is_none() || g.cover_full_path.is_none();
+                let missing_genre = g.genre.is_none();
                 if can_fetch_descriptions {
-                    missing_cover || g.description.is_none()
+                    missing_cover || missing_genre || g.description.is_none()
                 } else {
-                    missing_cover
+                    missing_cover || missing_genre
                 }
             } else {
                 true
@@ -1286,6 +1622,7 @@ pub async fn fetch_missing_metadata_batch(
 
         let need_cover =
             snapshot.cover_file.is_none() || snapshot.cover_full_path.is_none() || !only_missing;
+        let need_text_meta = snapshot.genre.is_none() || !only_missing;
 
         let mut found = false;
         let mut source = None;
@@ -1300,6 +1637,7 @@ pub async fn fetch_missing_metadata_batch(
             index_slice,
             &mut extra_indices,
             need_cover,
+            need_text_meta,
         )
         .await;
 
@@ -1576,11 +1914,71 @@ mod tests {
     #[test]
     fn test_wikipedia_relevance_and_url_ext() {
         assert!(is_wikipedia_title_relevant("Super Mario Odyssey", "Super Mario Odyssey"));
-        assert!(is_wikipedia_title_relevant("Street Fighter 5", "Street Fighter V"));
+        assert!(is_wikipedia_title_relevant(
+            "Mario Kart 8 Deluxe",
+            "Mario Kart 8"
+        ));
+        assert!(!is_wikipedia_title_relevant(
+            "Mario Kart 8 Deluxe",
+            "Super Mario Kart"
+        ));
+        assert!(!is_wikipedia_title_relevant(
+            "The Legend of Zelda - Echoes of Wisdom",
+            "The Legend of Zelda: Ocarina of Time"
+        ));
+        assert!(is_wikipedia_title_relevant(
+            "The Legend of Zelda - Echoes of Wisdom",
+            "The Legend of Zelda: Echoes of Wisdom"
+        ));
         assert!(!is_wikipedia_title_relevant("Street Fighter 5", "List of fighting games"));
         assert_eq!(
             url_extension_without_query("https://upload.wikimedia.org/foo/Cover.png?utm_source=en"),
             "png"
         );
+    }
+
+    #[test]
+    fn test_wikipedia_genre_and_year_extraction() {
+        let aladdin_game = "Disney's Aladdin is a 1993 platform game developed and published by Capcom for the Super Nintendo Entertainment System.";
+        let aladdin_cats = vec![
+            "Category:1993 video games".to_string(),
+            "Category:Platformers".to_string(),
+        ];
+        assert!(is_video_game_wikipedia_page(aladdin_game, &aladdin_cats));
+        assert_eq!(
+            classify_genre_from_text(aladdin_game).as_deref(),
+            Some("Plataforma")
+        );
+        assert_eq!(
+            extract_year_from_wikipedia(aladdin_game, &aladdin_cats).as_deref(),
+            Some("1993")
+        );
+        assert_eq!(
+            extract_developer_from_extract(aladdin_game).as_deref(),
+            Some("Capcom")
+        );
+
+        let aladdin_film = "Aladdin is a 1992 American animated musical fantasy film produced by Walt Disney Feature Animation.";
+        let film_cats = vec!["Category:1992 animated films".to_string()];
+        assert!(!is_video_game_wikipedia_page(aladdin_film, &film_cats));
+
+        let aero = "Aero Fighters, known as Sonic Wings in Japan, is a 1992 vertically scrolling shooter arcade game developed by Video System.";
+        assert_eq!(classify_genre_from_text(aero).as_deref(), Some("Tiro"));
+
+        let zelda = "The Legend of Zelda: Breath of the Wild is a 2017 action-adventure game developed and published by Nintendo for the Nintendo Switch.";
+        assert_eq!(
+            classify_genre_from_text(zelda).as_deref(),
+            Some("Ação e Aventura")
+        );
+        assert_eq!(
+            extract_year_from_wikipedia(zelda, &[]).as_deref(),
+            Some("2017")
+        );
+
+        let mk8 = "Mario Kart 8 Deluxe is a kart racing video game developed by Nintendo EPD.";
+        assert_eq!(classify_genre_from_text(mk8).as_deref(), Some("Corrida"));
+
+        let chrono = "Chrono Trigger is a 1995 role-playing video game developed and published by Square.";
+        assert_eq!(classify_genre_from_text(chrono).as_deref(), Some("RPG"));
     }
 }

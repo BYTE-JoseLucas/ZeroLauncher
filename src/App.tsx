@@ -2,9 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { listen } from "@tauri-apps/api/event";
 import { CheckCircle2, AlertTriangle, Info, Loader2, Sparkles } from "lucide-react";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
-import { TopBar } from "@/components/TopBar";
-import { GameGrid } from "@/components/GameGrid";
+import {
+  DEFAULT_VISIBLE_COLUMNS,
+  TopBar,
+  type ListDensity,
+  type OptionalColumnKey,
+  type VisibleColumnsMap,
+} from "@/components/TopBar";
+import { CONSOLE_ORDER } from "@/components/ConsoleIcon";
+import { GameList } from "@/components/GameList";
 import { GameDetailModal } from "@/components/GameDetailModal";
+import { GameAddonsModal } from "@/components/GameAddonsModal";
 import { EmulatorsDrawer } from "@/components/EmulatorsDrawer";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ControlsModal } from "@/components/ControlsModal";
@@ -56,7 +64,28 @@ export const App: React.FC = () => {
   const [emulators, setEmulators] = useState<EmulatorStatus[]>([]);
   const [selectedConsole, setSelectedConsole] = useState<ConsoleFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [density, setDensity] = useState<ListDensity>(() => {
+    try {
+      const saved = window.localStorage.getItem("zl_list_density");
+      return saved === "compact" ? "compact" : "comfortable";
+    } catch {
+      return "comfortable";
+    }
+  });
+  const [visibleColumns, setVisibleColumns] = useState<VisibleColumnsMap>(() => {
+    try {
+      const raw = window.localStorage.getItem("zl_visible_columns");
+      if (raw) {
+        return { ...DEFAULT_VISIBLE_COLUMNS, ...JSON.parse(raw) };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_VISIBLE_COLUMNS;
+  });
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const [addonsGameId, setAddonsGameId] = useState<string | null>(null);
   const [coverVersion, setCoverVersion] = useState<number>(() => Date.now());
 
   const [isScanning, setIsScanning] = useState(false);
@@ -120,9 +149,10 @@ export const App: React.FC = () => {
         setCoverVersion(Date.now());
         if (!silent) {
           const withCovers = updated.filter((g) => !!g.cover_full_path).length;
+          const withGenres = updated.filter((g) => !!g.genre).length;
           showToast(
             "success",
-            `Busca de capas concluída (${withCovers}/${updated.length} jogos com capa).`
+            `Metadados atualizados: ${withCovers}/${updated.length} com capa • ${withGenres}/${updated.length} com gênero.`
           );
         }
       } catch (err) {
@@ -239,12 +269,13 @@ export const App: React.FC = () => {
     };
   }, [showToast]);
 
-  // Global keyboard shortcuts: `/` focuses search
+  // Global keyboard shortcuts: `/` focuses search, `Escape` clears search
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === "/" &&
         !emulatorsOpen &&
+        !controlsOpen &&
         !settingsOpen &&
         !selectedGameId &&
         document.activeElement?.tagName !== "INPUT" &&
@@ -252,11 +283,42 @@ export const App: React.FC = () => {
       ) {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (
+        e.key === "Escape" &&
+        !emulatorsOpen &&
+        !controlsOpen &&
+        !settingsOpen &&
+        !selectedGameId &&
+        searchQuery.length > 0
+      ) {
+        setSearchQuery("");
+        searchInputRef.current?.blur();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [emulatorsOpen, settingsOpen, selectedGameId]);
+  }, [emulatorsOpen, controlsOpen, settingsOpen, selectedGameId, searchQuery]);
+
+  const handleChangeDensity = useCallback((next: ListDensity) => {
+    setDensity(next);
+    try {
+      window.localStorage.setItem("zl_list_density", next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleColumn = useCallback((key: OptionalColumnKey) => {
+    setVisibleColumns((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try {
+        window.localStorage.setItem("zl_visible_columns", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const handleCreateLibrary = async (path: string) => {
     const status = await api.createWorkspace(path);
@@ -386,7 +448,20 @@ export const App: React.FC = () => {
       await refreshLibraryData(workspacePath, settings);
       showToast(
         "success",
-        `Redirecionamento portátil de saves reaplicado para ${emulatorId.toUpperCase()}.`
+        `Saves, keys/BIOS e caminhos portáteis sincronizados para ${emulatorId.toUpperCase()}.`
+      );
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
+  const handleOpenEmulatorGui = async (emulatorId: string) => {
+    if (!workspacePath) return;
+    try {
+      await api.openEmulatorGui(workspacePath, emulatorId, settings.catalog_url);
+      showToast(
+        "info",
+        `Abrindo interface do emulador ${emulatorId.toUpperCase()}...`
       );
     } catch (err) {
       showToast("error", String(err));
@@ -486,6 +561,24 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleToggleFavorite = async (game: GameEntry) => {
+    if (!workspacePath) return;
+    try {
+      const updated = await api.updateGameMetadata(workspacePath, {
+        game_id: game.id,
+        title: game.title,
+        description: game.description,
+        release_year: game.release_year,
+        developer: game.developer,
+        genre: game.genre,
+        favorite: !game.favorite,
+      });
+      setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
   const handleSaveGameMetadata = async (payload: UpdateGamePayload) => {
     if (!workspacePath) return;
     try {
@@ -580,37 +673,74 @@ export const App: React.FC = () => {
     return counts;
   }, [games]);
 
+  const visibleConsoleTabs = useMemo<ConsoleFilter[]>(() => {
+    const installedIds = new Set<string>(["all"]);
+    for (const emu of emulators) {
+      if (emu.installed) {
+        installedIds.add(emu.entry.id);
+      }
+    }
+    const ordered: ConsoleFilter[] = [];
+    for (const cid of CONSOLE_ORDER) {
+      if (installedIds.has(cid)) {
+        ordered.push(cid);
+      }
+    }
+    for (const cid of installedIds) {
+      if (!ordered.includes(cid as ConsoleFilter)) {
+        ordered.push(cid as ConsoleFilter);
+      }
+    }
+    return ordered;
+  }, [emulators]);
+
+  useEffect(() => {
+    if (
+      selectedConsole !== "all" &&
+      !visibleConsoleTabs.includes(selectedConsole)
+    ) {
+      setSelectedConsole("all");
+    }
+  }, [selectedConsole, visibleConsoleTabs]);
+
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return games
-      .filter((g) => {
-        if (selectedConsole !== "all" && g.console_id !== selectedConsole) {
-          return false;
-        }
-        if (q.length > 0) {
-          return (
-            g.title.toLowerCase().includes(q) ||
-            g.clean_title.toLowerCase().includes(q) ||
-            g.rom_filename.toLowerCase().includes(q)
-          );
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
-        return a.title.localeCompare(b.title);
-      });
-  }, [games, selectedConsole, searchQuery]);
+    return games.filter((g) => {
+      if (selectedConsole !== "all" && g.console_id !== selectedConsole) {
+        return false;
+      }
+      if (onlyFavorites && !g.favorite) {
+        return false;
+      }
+      if (q.length > 0) {
+        const emuName =
+          emulators.find((e) => e.entry.id === g.console_id)?.entry.name ?? "";
+        const hay = `${g.title} ${g.clean_title} ${g.rom_filename} ${g.genre ?? ""} ${emuName} ${g.console_id}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }, [games, selectedConsole, onlyFavorites, searchQuery, emulators]);
 
   const selectedGame = useMemo(
     () => games.find((g) => g.id === selectedGameId) ?? null,
     [games, selectedGameId]
   );
 
+  const addonsGame = useMemo(
+    () => games.find((g) => g.id === addonsGameId) ?? null,
+    [games, addonsGameId]
+  );
+
   const selectedGameEmulator = useMemo(() => {
     if (!selectedGame) return null;
     return emulators.find((e) => e.entry.id === selectedGame.console_id) ?? null;
   }, [emulators, selectedGame]);
+
+  const addonsGameEmulator = useMemo(() => {
+    if (!addonsGame) return null;
+    return emulators.find((e) => e.entry.id === addonsGame.console_id) ?? null;
+  }, [emulators, addonsGame]);
 
   const installedEmulatorsCount = useMemo(
     () => emulators.filter((e) => e.installed).length,
@@ -630,6 +760,11 @@ export const App: React.FC = () => {
     [games]
   );
 
+  const missingGenresCount = useMemo(
+    () => games.filter((g) => !g.genre).length,
+    [games]
+  );
+
   useGamepadNavigation({
     enabled:
       Boolean(workspacePath) &&
@@ -637,9 +772,11 @@ export const App: React.FC = () => {
       !emulatorsOpen &&
       !controlsOpen &&
       !settingsOpen &&
+      !addonsGameId &&
       controllerConfig.enable_ui_gamepad,
     hasOpenDetailModal: Boolean(selectedGame),
     selectedConsole,
+    consoleTabs: visibleConsoleTabs,
     onSelectConsole: setSelectedConsole,
     onCloseDetailModal: () => setSelectedGameId(null),
     onPlaySelectedGame: () => {
@@ -687,11 +824,12 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0b0c10] text-[#f3f4f6]">
       <TopBar
         workspacePath={workspacePath}
         selectedConsole={selectedConsole}
         onSelectConsole={setSelectedConsole}
+        visibleConsoleTabs={visibleConsoleTabs}
         countsByConsole={countsByConsole}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -702,21 +840,26 @@ export const App: React.FC = () => {
         onOpenControls={() => setControlsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         installedEmulatorsCount={installedEmulatorsCount}
+        totalEmulatorsCount={emulators.length}
         activeDownloadCount={activeDownloadCount}
+        density={density}
+        onChangeDensity={handleChangeDensity}
+        visibleColumns={visibleColumns}
+        onToggleColumn={handleToggleColumn}
       />
 
       {/* Main Scrollable Library Canvas */}
       <main className="flex flex-1 flex-col overflow-y-auto">
         {isScrapingAll && scrapeProgress && (
-          <div className="border-b border-violet-500/20 bg-violet-950/30 px-5 py-2 text-xs text-violet-200">
+          <div className="border-b border-[#6d5dfc]/25 bg-[#6d5dfc]/10 px-4 py-2 text-xs text-indigo-200 sm:px-6">
             <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
               <span className="flex items-center gap-2 truncate">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6d5dfc]" />
                 Buscando capas e metadados ({scrapeProgress.current}/
                 {scrapeProgress.total}):{" "}
                 <strong>{scrapeProgress.game_title}</strong>
               </span>
-              <span className="font-mono text-[11px] text-violet-300">
+              <span className="font-mono text-[11px] tabular-nums text-indigo-300">
                 {Math.round(
                   scrapeProgress.total > 0
                     ? (scrapeProgress.current / scrapeProgress.total) * 100
@@ -728,42 +871,77 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {!isScrapingAll && missingCoversCount > 0 && games.length > 0 && (
-          <div className="border-b border-zinc-800/80 bg-zinc-900/40 px-5 py-2 text-xs text-zinc-300">
-            <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
-              <span className="truncate">
-                {missingCoversCount}{" "}
-                {missingCoversCount === 1
-                  ? "jogo ainda está sem capa"
-                  : "jogos ainda estão sem capa"}
-                .
-              </span>
-              <button
-                type="button"
-                onClick={() => handleScrapeAllMissing(true)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1 text-[11px] font-medium text-violet-200 transition-colors hover:bg-violet-500/25 cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-                Buscar capas em outras fontes
-              </button>
+        {!isScrapingAll &&
+          (missingCoversCount > 0 || missingGenresCount > 0) &&
+          games.length > 0 && (
+            <div className="border-b border-[#242838] bg-[#13151d]/70 px-4 py-2 text-xs text-[#8b92a8] sm:px-6">
+              <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
+                <span className="truncate">
+                  {[
+                    missingCoversCount > 0
+                      ? `${missingCoversCount} ${
+                          missingCoversCount === 1
+                            ? "jogo sem capa"
+                            : "jogos sem capa"
+                        }`
+                      : null,
+                    missingGenresCount > 0
+                      ? `${missingGenresCount} ${
+                          missingGenresCount === 1
+                            ? "jogo sem gênero"
+                            : "jogos sem gênero"
+                        }`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")}
+                  .
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleScrapeAllMissing(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-3 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-[#6d5dfc]/25 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#6d5dfc]" />
+                  {missingCoversCount > 0 && missingGenresCount > 0
+                    ? "Buscar capas e gêneros na web"
+                    : missingGenresCount > 0
+                      ? "Buscar gêneros na web"
+                      : "Buscar capas em outras fontes"}
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        <GameGrid
+        <GameList
           games={filteredGames}
           totalGamesInLibrary={games.length}
           selectedConsole={selectedConsole}
           searchQuery={searchQuery}
+          onlyFavorites={onlyFavorites}
+          onToggleOnlyFavorites={() => setOnlyFavorites((v) => !v)}
           emulators={emulators}
           coverVersion={coverVersion}
+          density={density}
+          visibleColumns={visibleColumns}
+          keyboardNavEnabled={
+            !activeSession &&
+            !emulatorsOpen &&
+            !controlsOpen &&
+            !settingsOpen &&
+            !selectedGameId &&
+            !addonsGameId
+          }
           onSelectGame={(g) => setSelectedGameId(g.id)}
+          onViewAddons={(g) => setAddonsGameId(g.id)}
           onQuickPlay={handleLaunchGame}
+          onToggleFavorite={handleToggleFavorite}
           onOpenEmulators={() => setEmulatorsOpen(true)}
           onScanGames={handleScanGames}
           onOpenFolder={handleOpenFolder}
           onClearFilters={() => {
             setSearchQuery("");
+            setOnlyFavorites(false);
             setSelectedConsole("all");
           }}
         />
@@ -773,16 +951,28 @@ export const App: React.FC = () => {
       <GameDetailModal
         game={selectedGame}
         workspacePath={workspacePath}
-        emulatorInstalled={selectedGameEmulator?.installed ?? false}
-        emulatorName={selectedGameEmulator?.entry.name ?? "Emulador"}
+        emulator={selectedGameEmulator}
         coverVersion={coverVersion}
         onClose={() => setSelectedGameId(null)}
         onPlay={handleLaunchGame}
         onOpenEmulators={() => setEmulatorsOpen(true)}
         onOpenFolder={handleOpenFolder}
+        onViewAddons={(g) => {
+          setSelectedGameId(null);
+          setAddonsGameId(g.id);
+        }}
         onSaveMetadata={handleSaveGameMetadata}
         onFetchOnlineMetadata={handleFetchSingleMetadata}
         onChangeLocalCover={handleChangeLocalCover}
+      />
+
+      <GameAddonsModal
+        game={addonsGame}
+        workspacePath={workspacePath}
+        emulator={addonsGameEmulator}
+        onClose={() => setAddonsGameId(null)}
+        onOpenFolder={handleOpenFolder}
+        onSyncEmulator={handleReconfigureSaves}
       />
 
       <EmulatorsDrawer
@@ -794,6 +984,13 @@ export const App: React.FC = () => {
         onInstallOrUpdate={handleInstallEmulator}
         onCheckAllUpdates={handleCheckAllUpdates}
         onReconfigureSaves={handleReconfigureSaves}
+        onOpenEmulatorGui={handleOpenEmulatorGui}
+        onRefreshStatus={async () => {
+          if (workspacePath) {
+            await refreshLibraryData(workspacePath, settings);
+            showToast("info", "Status dos emuladores e BIOS/keys atualizado.");
+          }
+        }}
         onOpenFolder={handleOpenFolder}
       />
 

@@ -1,60 +1,71 @@
 import React, { useEffect, useState } from "react";
 import {
-  Calendar,
-  Clock,
   Cpu,
   Edit3,
-  FileCode2,
   FolderOpen,
   HardDrive,
   ImagePlus,
+  KeyRound,
   Loader2,
+  Package,
   Play,
+  Puzzle,
   Save,
   Sparkles,
   Star,
-  Tag,
-  User,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
 import { api, getCoverImageUrl, pickCoverImageDialog } from "@/services/api";
-import { cn, formatBytes, formatLastPlayed } from "@/lib/utils";
-import type { GameEntry, GameSaveInfo, UpdateGamePayload } from "@/types";
+import {
+  cn,
+  formatBytes,
+  formatLastPlayed,
+  formatRelativeLastPlayed,
+  parseRomFilenameMeta,
+} from "@/lib/utils";
+import type {
+  EmulatorStatus,
+  GameEntry,
+  GameSaveInfo,
+  UpdateGamePayload,
+} from "@/types";
 
 interface GameDetailModalProps {
   game: GameEntry | null;
   workspacePath: string;
-  emulatorInstalled: boolean;
-  emulatorName: string;
+  emulator: EmulatorStatus | null;
   coverVersion: number;
   onClose: () => void;
   onPlay: (game: GameEntry) => Promise<void>;
   onOpenEmulators: () => void;
   onOpenFolder: (path: string) => void;
+  onViewAddons: (game: GameEntry) => void;
   onSaveMetadata: (payload: UpdateGamePayload) => Promise<void>;
   onFetchOnlineMetadata: (gameId: string) => Promise<void>;
   onChangeLocalCover: (gameId: string, imagePath: string) => Promise<void>;
 }
 
+const BANNER_GRADIENTS: Record<string, [string, string]> = {
+  switch: ["#e11d48", "#881337"],
+  snes: ["#7c3aed", "#312e81"],
+  ps1: ["#475569", "#0f172a"],
+  ps2: ["#2563eb", "#172554"],
+  gamecube: ["#4f46e5", "#1e1b4b"],
+};
+
 export const GameDetailModal: React.FC<GameDetailModalProps> = ({
   game,
   workspacePath,
-  emulatorInstalled,
-  emulatorName,
+  emulator,
   coverVersion,
   onClose,
   onPlay,
   onOpenEmulators,
   onOpenFolder,
+  onViewAddons,
   onSaveMetadata,
   onFetchOnlineMetadata,
   onChangeLocalCover,
@@ -89,22 +100,34 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
     }
   }, [game, coverVersion, workspacePath]);
 
+  useEffect(() => {
+    if (!game) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [game, onClose]);
+
   if (!game) return null;
 
   const meta = getConsoleMeta(game.console_id);
   const coverSrc = getCoverImageUrl(game.cover_full_path, coverVersion);
-  const coverColumnClass =
-    game.console_id === "snes"
-      ? "md:w-72"
-      : game.console_id === "ps1"
-        ? "md:w-60"
-        : "md:w-52";
-  const coverAspectClass =
-    game.console_id === "snes"
-      ? "aspect-[4/3]"
-      : game.console_id === "ps1"
-        ? "aspect-square"
-        : "aspect-[2/3]";
+  const hasCover = Boolean(coverSrc) && !coverLoadError;
+  const romMeta = parseRomFilenameMeta(game.rom_filename);
+  const emulatorInstalled = emulator?.installed ?? false;
+  const emulatorName = emulator?.entry.name ?? "Emulador";
+  const needsSystemFiles =
+    emulatorInstalled &&
+    ((emulator?.entry.requires_bios &&
+      emulator.entry.id !== "nds" &&
+      !emulator.bios_ready) ||
+      (Boolean(emulator?.firmware_dir) && !emulator?.firmware_ready));
+  const [gradFrom, gradTo] =
+    BANNER_GRADIENTS[game.console_id] ?? ["#6d5dfc", "#1e1b4b"];
 
   const handlePlayClick = async () => {
     setBusyAction("play");
@@ -167,358 +190,532 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
   };
 
   return (
-    <Dialog open={!!game} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-3xl overflow-hidden p-0">
-        {/* Subtle ambient header blur using cover art */}
-        <div className="relative flex flex-col gap-6 p-6 md:flex-row">
-          {coverSrc && (
-            <div
-              className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-cover bg-center opacity-15 blur-2xl"
-              style={{ backgroundImage: `url("${coverSrc}")` }}
-            />
-          )}
+    <>
+      {/* Backdrop */}
+      <div
+        onClick={onClose}
+        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] transition-opacity"
+      />
 
-          {/* Left Column: Adaptive Featured Cover + Cover Actions */}
-          <div className={cn("relative z-10 flex w-full shrink-0 flex-col gap-3", coverColumnClass)}>
-            <div
+      {/* Right Slide-Over Drawer (Ficha Técnica) */}
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Ficha Técnica de ${game.title}`}
+        className="fixed right-0 top-0 z-50 flex h-full w-full max-w-md flex-col border-l border-[#242838] bg-[#13151d] shadow-2xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#242838] px-5 py-4">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#8b92a8]">
+              Ficha Técnica
+            </span>
+            {game.metadata_source && (
+              <span className="rounded-md bg-[#1a1d28] px-2 py-0.5 text-[10px] text-[#8b92a8]">
+                {game.metadata_source}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleToggleFavorite}
+              title={
+                game.favorite
+                  ? "Remover dos favoritos"
+                  : "Adicionar aos favoritos"
+              }
               className={cn(
-                "relative w-full overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl shadow-black/70",
-                coverAspectClass
+                "rounded-lg p-1.5 transition-colors hover:bg-[#1a1d28] cursor-pointer",
+                game.favorite
+                  ? "text-amber-400"
+                  : "text-[#8b92a8] hover:text-amber-300"
               )}
             >
-              {coverSrc && !coverLoadError ? (
-                <>
+              <Star
+                className={cn("h-4 w-4", game.favorite && "fill-current")}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing((v) => !v)}
+              title={editing ? "Voltar para visualização" : "Editar metadados"}
+              className={cn(
+                "rounded-lg p-1.5 transition-colors hover:bg-[#1a1d28] cursor-pointer",
+                editing
+                  ? "bg-[#6d5dfc]/20 text-[#6d5dfc]"
+                  : "text-[#8b92a8] hover:text-[#f3f4f6]"
+              )}
+            >
+              <Edit3 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Fechar (Esc)"
+              className="rounded-lg p-1.5 text-[#8b92a8] transition-colors hover:bg-[#1a1d28] hover:text-[#f3f4f6] cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
+          {!editing ? (
+            <>
+              {/* Game Banner */}
+              <div
+                className="relative overflow-hidden rounded-2xl border border-white/10 p-5 shadow-lg"
+                style={{
+                  background: `linear-gradient(135deg, ${gradFrom}, ${gradTo})`,
+                }}
+              >
+                {hasCover && coverSrc && (
                   <img
                     src={coverSrc}
                     alt=""
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl brightness-50"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover opacity-25 blur-md"
                   />
-                  <img
-                    src={coverSrc}
-                    alt={game.title}
-                    onError={() => setCoverLoadError(true)}
-                    className="relative z-[1] h-full w-full object-contain p-1.5 drop-shadow-[0_8px_18px_rgba(0,0,0,0.7)]"
-                  />
-                </>
-              ) : (
-                <div
-                  className={cn(
-                    "flex h-full w-full flex-col items-center justify-center bg-gradient-to-br p-5 text-center",
-                    meta.gradient
-                  )}
-                >
-                  <ConsoleIcon
-                    consoleId={game.console_id}
-                    className={cn("mb-3 h-10 w-10", meta.accentText)}
-                  />
-                  <span className="text-xs font-medium text-zinc-300">
-                    Sem capa
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handlePickCover}
-                disabled={busyAction !== null}
-                className="h-8 text-[11px]"
-                title="Escolher arquivo de imagem local"
-              >
-                {busyAction === "cover" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <ImagePlus className="h-3.5 w-3.5" />
                 )}
-                Capa Local
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleScrape}
-                disabled={busyAction !== null}
-                className="h-8 text-[11px]"
-                title="Buscar capa e sinopse online"
-              >
-                {busyAction === "scrape" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-                )}
-                Auto Capa
-              </Button>
-            </div>
-          </div>
-
-          {/* Right Column: Info / Edit Form */}
-          <div className="relative z-10 flex min-w-0 flex-1 flex-col">
-            {/* Console Pill */}
-            <div className="mb-2 flex items-center gap-2 pr-8">
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-semibold",
-                  meta.accentBg,
-                  meta.accentBorder,
-                  meta.accentText
-                )}
-              >
-                <ConsoleIcon consoleId={game.console_id} className="h-3.5 w-3.5" />
-                {meta.fullName}
-              </span>
-              {game.metadata_source && (
-                <span className="rounded-md bg-zinc-800/80 px-2 py-0.5 text-[10px] text-zinc-400">
-                  Fonte: {game.metadata_source}
-                </span>
-              )}
-            </div>
-
-            {!editing ? (
-              <>
-                <DialogTitle className="text-2xl font-bold leading-tight text-white">
-                  {game.title}
-                </DialogTitle>
-                <DialogDescription className="sr-only">
-                  Detalhes e opções de execução de {game.title}
-                </DialogDescription>
-
-                {/* Metadata chips */}
-                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
-                  {game.release_year && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Calendar className="h-3.5 w-3.5 text-zinc-500" />
-                      {game.release_year}
-                    </span>
-                  )}
-                  {game.developer && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <User className="h-3.5 w-3.5 text-zinc-500" />
-                      {game.developer}
-                    </span>
-                  )}
-                  {game.genre && (
-                    <span className="inline-flex items-center gap-1.5">
-                      <Tag className="h-3.5 w-3.5 text-zinc-500" />
-                      {game.genre}
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1.5">
-                    <HardDrive className="h-3.5 w-3.5 text-zinc-500" />
-                    {formatBytes(game.file_size_bytes)}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 text-zinc-500" />
-                    {game.play_count > 0
-                      ? `${game.play_count}x • ${formatLastPlayed(game.last_played)}`
-                      : "Nunca jogado"}
-                  </span>
-                </div>
-
-                {/* Synopsis */}
-                <div className="mt-4 max-h-40 overflow-y-auto pr-1 text-sm leading-relaxed text-zinc-300">
-                  {game.description ? (
-                    <p className="whitespace-pre-line">{game.description}</p>
-                  ) : (
-                    <p className="italic text-zinc-500">
-                      Nenhuma descrição cadastrada. Clique em{" "}
-                      <strong>Auto Capa</strong> para buscar metadados online ou
-                      em <strong>Editar</strong> para personalizar manualmente.
-                    </p>
-                  )}
-                </div>
-
-                {/* ROM Path & Portable Save info */}
-                <div className="mt-4 space-y-2">
-                  <div className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-400">
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                    <span className="truncate" title={game.rom_full_path}>
-                      {game.rom_rel_path}
-                    </span>
-                  </div>
-
-                  {saveInfo?.has_save && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-300">
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Save className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        <span className="truncate">
-                          Save portátil disponível ({saveInfo.files_count} arquivo
-                          {saveInfo.files_count > 1 ? "s" : ""})
-                          {saveInfo.saved_at
-                            ? ` • ${formatLastPlayed(saveInfo.saved_at)}`
-                            : ""}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onOpenFolder(saveInfo.save_dir)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/30 cursor-pointer"
-                        title={saveInfo.save_dir}
-                      >
-                        <FolderOpen className="h-3 w-3" />
-                        Pasta
-                      </button>
+                <div className="relative z-10 flex items-center gap-4">
+                  {hasCover && coverSrc && (
+                    <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-white/15 bg-black/40 shadow-lg">
+                      <img
+                        src={coverSrc}
+                        alt={game.title}
+                        onError={() => setCoverLoadError(true)}
+                        className="h-full w-full object-cover"
+                      />
                     </div>
                   )}
+                  <div className="min-w-0 flex-1">
+                    <span className="mb-1.5 inline-flex items-center gap-1 rounded-md border border-white/15 bg-black/40 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-sm">
+                      <ConsoleIcon
+                        consoleId={game.console_id}
+                        className="h-3 w-3"
+                      />
+                      {meta.label}
+                    </span>
+                    <h2 className="text-lg font-bold leading-tight text-white drop-shadow">
+                      {game.title}
+                    </h2>
+                    <p className="mt-1 text-xs text-white/80">
+                      {[game.genre || meta.fullName, romMeta.region, game.release_year]
+                        .filter(Boolean)
+                        .join(" • ")}
+                    </p>
+                  </div>
                 </div>
+              </div>
 
-                {/* Primary Actions */}
-                <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-5">
-                  {emulatorInstalled ? (
-                    <Button
-                      size="lg"
-                      onClick={handlePlayClick}
-                      disabled={busyAction !== null}
-                      className="min-w-[140px]"
-                    >
-                      {busyAction === "play" ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Play className="h-4 w-4 fill-white" />
-                      )}
-                      Jogar
-                    </Button>
+              {/* Cover Actions */}
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handlePickCover}
+                  disabled={busyAction !== null}
+                  className="h-8 border-[#242838] bg-[#0b0c10]/70 text-[11px] text-[#f3f4f6] hover:bg-[#1a1d28]"
+                >
+                  {busyAction === "cover" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <Button
-                      size="lg"
-                      variant="secondary"
-                      onClick={() => {
-                        onClose();
-                        onOpenEmulators();
-                      }}
-                    >
-                      <Cpu className="h-4 w-4 text-violet-400" />
-                      Instalar {emulatorName}
-                    </Button>
+                    <ImagePlus className="h-3.5 w-3.5" />
                   )}
+                  Capa Local
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleScrape}
+                  disabled={busyAction !== null}
+                  className="h-8 border-[#242838] bg-[#0b0c10]/70 text-[11px] text-[#f3f4f6] hover:bg-[#1a1d28]"
+                >
+                  {busyAction === "scrape" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5 text-[#6d5dfc]" />
+                  )}
+                  Auto Capa
+                </Button>
+              </div>
 
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={() => setEditing(true)}
-                  >
-                    <Edit3 className="h-4 w-4" />
-                    Editar
-                  </Button>
-
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-11 w-11 rounded-xl"
-                    onClick={handleToggleFavorite}
-                    title={
-                      game.favorite
-                        ? "Remover dos favoritos"
-                        : "Marcar como favorito"
-                    }
-                  >
-                    <Star
-                      className={cn(
-                        "h-4 w-4",
-                        game.favorite
-                          ? "fill-amber-400 text-amber-400"
-                          : "text-zinc-400"
-                      )}
-                    />
-                  </Button>
+              {/* Quick Stats (3 cards) */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">
+                    Execuções
+                  </div>
+                  <div className="mt-1 text-xs font-semibold text-[#f3f4f6] tabular-nums">
+                    {game.play_count > 0
+                      ? game.play_count === 1
+                        ? "1 vez"
+                        : `${game.play_count} vezes`
+                      : "Nunca jogado"}
+                  </div>
                 </div>
-              </>
-            ) : (
-              /* Inline Manual Edit Form */
-              <form onSubmit={handleSaveEdit} className="flex flex-1 flex-col gap-3">
-                <DialogTitle className="text-lg font-semibold text-white">
-                  Editar Metadados
-                </DialogTitle>
-                <DialogDescription className="sr-only">
-                  Edite título, descrição e detalhes de {game.title}
-                </DialogDescription>
+                <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">
+                    Última Vez
+                  </div>
+                  <div className="mt-1 text-xs font-semibold text-[#f3f4f6] tabular-nums">
+                    {formatRelativeLastPlayed(game.last_played)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">
+                    Tamanho
+                  </div>
+                  <div className="mt-1 text-xs font-semibold text-[#f3f4f6] tabular-nums">
+                    {formatBytes(game.file_size_bytes)}
+                  </div>
+                </div>
+              </div>
 
+              {/* Technical Spec Table */}
+              <div className="divide-y divide-[#242838]/70 rounded-xl border border-[#242838] bg-[#0b0c10]/50 text-xs">
+                <div className="flex items-center justify-between px-3.5 py-2.5">
+                  <span className="text-[#8b92a8]">Emulador / Core</span>
+                  <span className="font-medium text-[#f3f4f6]">
+                    {emulatorName}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between px-3.5 py-2.5">
+                  <span className="text-[#8b92a8]">Status</span>
+                  {!emulatorInstalled ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+                      <span className="h-2 w-2 rounded-full bg-zinc-500" />
+                      Não instalado
+                    </span>
+                  ) : needsSystemFiles ? (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-400">
+                      <span className="h-2 w-2 rounded-full bg-amber-400" />
+                      Requer BIOS / keys
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+                      <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                      Pronto para jogar
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between px-3.5 py-2.5">
+                  <span className="text-[#8b92a8]">Formato / Versão</span>
+                  <span className="font-medium text-[#f3f4f6]">
+                    {romMeta.format}
+                    {romMeta.version ? ` (${romMeta.version})` : ""}
+                  </span>
+                </div>
+                {romMeta.region && (
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <span className="text-[#8b92a8]">Região</span>
+                    <span className="font-medium text-[#f3f4f6]">
+                      {romMeta.region}
+                    </span>
+                  </div>
+                )}
+                {game.release_year && (
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <span className="text-[#8b92a8]">Ano</span>
+                    <span className="font-medium text-[#f3f4f6] tabular-nums">
+                      {game.release_year}
+                    </span>
+                  </div>
+                )}
+                {game.developer && (
+                  <div className="flex items-center justify-between px-3.5 py-2.5">
+                    <span className="text-[#8b92a8]">Estúdio</span>
+                    <span className="font-medium text-[#f3f4f6]">
+                      {game.developer}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Emulator Folders Quick Access */}
+              {emulator && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-400">
-                    Título Oficial
+                  <div className="mb-1.5 text-[11px] font-semibold text-[#8b92a8]">
+                    Pastas • {emulatorName}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenFolder(emulator.games_dir)}
+                      title={emulator.games_dir}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#242838] bg-[#0b0c10]/70 px-2.5 py-1.5 text-[11px] font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-[#8b92a8]" />
+                      <span>Games</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenFolder(emulator.saves_dir)}
+                      title={emulator.saves_dir}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#242838] bg-[#0b0c10]/70 px-2.5 py-1.5 text-[11px] font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
+                    >
+                      <Save className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Saves</span>
+                    </button>
+
+                    {emulator.mods_dir && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (emulator.mods_dir) onOpenFolder(emulator.mods_dir);
+                        }}
+                        title={emulator.mods_dir}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#242838] bg-[#0b0c10]/70 px-2.5 py-1.5 text-[11px] font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
+                      >
+                        <Puzzle className="h-3.5 w-3.5 text-[#6d5dfc]" />
+                        <span>Mods / DLCs</span>
+                      </button>
+                    )}
+
+                    {emulator.bios_dir && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (emulator.bios_dir) onOpenFolder(emulator.bios_dir);
+                        }}
+                        title={emulator.bios_dir}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#242838] bg-[#0b0c10]/70 px-2.5 py-1.5 text-[11px] font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
+                      >
+                        {game.console_id === "switch" ||
+                        game.console_id === "switch_eden" ? (
+                          <KeyRound className="h-3.5 w-3.5 text-amber-400" />
+                        ) : (
+                          <Cpu className="h-3.5 w-3.5 text-sky-400" />
+                        )}
+                        <span>
+                          {emulator.bios_label ??
+                            (game.console_id === "switch" ||
+                            game.console_id === "switch_eden"
+                              ? "Keys"
+                              : "BIOS")}
+                        </span>
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            emulator.bios_ready
+                              ? "bg-emerald-400"
+                              : "bg-amber-400"
+                          )}
+                        />
+                      </button>
+                    )}
+
+                    {emulator.firmware_dir && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (emulator.firmware_dir) {
+                            onOpenFolder(emulator.firmware_dir);
+                          }
+                        }}
+                        title={emulator.firmware_dir}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#242838] bg-[#0b0c10]/70 px-2.5 py-1.5 text-[11px] font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
+                      >
+                        <HardDrive className="h-3.5 w-3.5 text-rose-400" />
+                        <span>Firmware</span>
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            emulator.firmware_ready
+                              ? "bg-emerald-400"
+                              : "bg-amber-400"
+                          )}
+                        />
+                      </button>
+                    )}
+                  </div>
+
+                  {emulator.mods_dir && (
+                    <button
+                      type="button"
+                      onClick={() => onViewAddons(game)}
+                      className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#6d5dfc]/35 bg-[#6d5dfc]/10 px-3 py-2 text-xs font-semibold text-indigo-200 transition-colors hover:bg-[#6d5dfc]/20 cursor-pointer"
+                    >
+                      <Package className="h-3.5 w-3.5 text-[#6d5dfc]" />
+                      <span>Ver Mods, DLCs e Updates instalados</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Portable Save Status */}
+              {saveInfo?.has_save && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/25 px-3.5 py-2.5 text-xs text-emerald-300">
+                  <span className="flex items-center gap-2 truncate">
+                    <Save className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span className="truncate">
+                      Save portátil ({saveInfo.files_count} arquivo
+                      {saveInfo.files_count > 1 ? "s" : ""})
+                      {saveInfo.saved_at
+                        ? ` • ${formatLastPlayed(saveInfo.saved_at)}`
+                        : ""}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenFolder(saveInfo.save_dir)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/20 px-2 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer"
+                    title={saveInfo.save_dir}
+                  >
+                    <FolderOpen className="h-3 w-3" />
+                    Pasta
+                  </button>
+                </div>
+              )}
+
+              {/* Synopsis */}
+              {game.description && (
+                <div>
+                  <div className="mb-1.5 text-[11px] font-semibold text-[#8b92a8]">
+                    Sinopse
+                  </div>
+                  <p className="whitespace-pre-line rounded-xl border border-[#242838] bg-[#0b0c10]/50 p-3 text-xs leading-relaxed text-[#f3f4f6]/90">
+                    {game.description}
+                  </p>
+                </div>
+              )}
+
+              {/* ROM Path */}
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold text-[#8b92a8]">
+                  Caminho da ROM
+                </div>
+                <div className="select-all break-all rounded-xl border border-[#242838] bg-[#0b0c10] p-3 font-mono text-[11px] text-indigo-200">
+                  {game.rom_full_path}
+                </div>
+              </div>
+            </>
+          ) : (
+            /* Edit Metadata Form */
+            <form onSubmit={handleSaveEdit} className="flex flex-col gap-3.5">
+              <div className="text-sm font-semibold text-[#f3f4f6]">
+                Editar Metadados
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#8b92a8]">
+                  Título Oficial
+                </label>
+                <Input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Nome do jogo"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#8b92a8]">
+                    Gênero
                   </label>
                   <Input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Nome do jogo"
-                    required
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value)}
+                    placeholder="Ação / RPG"
                   />
                 </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-400">
-                      Ano
-                    </label>
-                    <Input
-                      value={releaseYear}
-                      onChange={(e) => setReleaseYear(e.target.value)}
-                      placeholder="1994"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-400">
-                      Estúdio
-                    </label>
-                    <Input
-                      value={developer}
-                      onChange={(e) => setDeveloper(e.target.value)}
-                      placeholder="Nintendo"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-400">
-                      Gênero
-                    </label>
-                    <Input
-                      value={genre}
-                      onChange={(e) => setGenre(e.target.value)}
-                      placeholder="Ação / RPG"
-                    />
-                  </div>
-                </div>
-
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-400">
-                    Sinopse / Descrição
+                  <label className="mb-1 block text-xs font-medium text-[#8b92a8]">
+                    Ano
                   </label>
-                  <Textarea
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Breve descrição do jogo..."
-                    rows={4}
+                  <Input
+                    value={releaseYear}
+                    onChange={(e) => setReleaseYear(e.target.value)}
+                    placeholder="1994"
                   />
                 </div>
+              </div>
 
-                <div className="mt-auto flex items-center justify-end gap-2 pt-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setEditing(false)}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    Cancelar
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={busyAction === "save"}
-                  >
-                    {busyAction === "save" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Save className="h-3.5 w-3.5" />
-                    )}
-                    Salvar Alterações
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#8b92a8]">
+                  Estúdio
+                </label>
+                <Input
+                  value={developer}
+                  onChange={(e) => setDeveloper(e.target.value)}
+                  placeholder="Nintendo"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#8b92a8]">
+                  Sinopse / Descrição
+                </label>
+                <Textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Breve descrição do jogo..."
+                  rows={5}
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setEditing(false)}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={busyAction === "save"}
+                >
+                  {busyAction === "save" ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  Salvar Alterações
+                </Button>
+              </div>
+            </form>
+          )}
         </div>
-      </DialogContent>
-    </Dialog>
+
+        {/* Footer Primary Action */}
+        <div className="flex items-center gap-2 border-t border-[#242838] bg-[#0b0c10]/60 p-4">
+          {emulatorInstalled ? (
+            <button
+              type="button"
+              onClick={handlePlayClick}
+              disabled={busyAction !== null}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#6d5dfc] px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#6d5dfc]/25 transition-all hover:bg-[#5b4be3] disabled:opacity-60 cursor-pointer"
+            >
+              {busyAction === "play" ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" />
+              )}
+              <span>Jogar Agora</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEmulators();
+              }}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-4 py-2.5 text-sm font-semibold text-indigo-200 transition-all hover:bg-[#6d5dfc]/25 cursor-pointer"
+            >
+              <Cpu className="h-4 w-4 text-[#6d5dfc]" />
+              <span>Instalar {emulatorName}</span>
+            </button>
+          )}
+        </div>
+      </aside>
+    </>
   );
 };

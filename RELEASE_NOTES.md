@@ -1,5 +1,38 @@
 # ZeroLauncher — Release Notes
 
+## v0.2.0 (2026-12-11) — Nova Interface em Lista, 20 Emuladores (Tiers S/A/B), Mods/DLCs/Updates e Identidade Visual
+
+### Novidades
+- **Nova Identidade Visual**:
+  - Nova logo oficial com recorte transparente aplicada em todo o aplicativo (barra superior, tela inicial, favicon, ícone de janela, barra de tarefas, executável `.exe` e instalador NSIS) e slogan **"All your emulators. One clean hub."**.
+- **Listagem de Jogos em Formato de Tabela/Lista + Ficha Técnica Lateral**:
+  - Interface reestilizada (`#0b0c10` / `#13151d` / `#6d5dfc`) com miniaturas reais das capas, colunas ordenáveis (**Jogo**, **Plataforma**, **Emulador** com indicador de prontidão, **Gênero**, **Jogado**, **Última Vez**, **Tamanho** e **Ações**), filtro **Somente Favoritos**, seletor de densidade **Confortável / Compacta**, personalização de colunas visíveis e atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`).
+  - Barra superior enxuta exibindo **"Todos"** e apenas os **emuladores instalados**, com todos os controles padronizados em `34px`.
+  - Painel deslizante lateral **Ficha Técnica** com capa, estatísticas, caminho da ROM, edição de metadados, **Capa Local**, **Auto Capa**, status de save portátil e atalhos rápidos para todas as pastas do emulador.
+- **Catálogo Expandido para 20 Emuladores (Tiers S, A e B) + Pesquisa e Filtros**:
+  - **Tier S:** Dolphin (GameCube/Wii `9.9`), PCSX2 (PS2 `9.8`), DuckStation (PS1 `9.8`), PPSSPP (PSP `9.8`), mGBA (GB/GBA `9.7`), Mesen (NES/Multi-Retrô `9.7`).
+  - **Tier A:** Snes9x (SNES `9.4`), Cemu (Wii U `9.4`), RPCS3 (PS3 `9.3`), melonDS (NDS `9.2`), Azahar (3DS `9.1`), Ryujinx/Ryubing (Switch `9.0`), Flycast (Dreamcast `9.0`), RMG (N64 `9.0`), Ares (Mega Drive/Multi `9.0`).
+  - **Tier B:** Eden (Switch Alternativo `8.7`), Xenia Canary (Xbox 360 `8.4`), xemu (Xbox Clássico `8.2`), Vita3K (PS Vita `7.9`), shadPS4 (PS4 `7.8`).
+  - Cada card no Gerenciador de Emuladores exibe **Tier**, **Nota (`/10`)**, resumo técnico e **pontos positivos (`+`) e negativos (`−`)**.
+  - Pesquisa em tempo real (nome, console, extensão ou Tier), ordenação (**Maior nota**, **Nome**, **Console**) e filtros combináveis (**Tier S/A/B/Instalados**, **Nintendo / Sony / Sega / Xbox** e **Sem BIOS**).
+- **Pasta Dedicada de Mods / DLCs / Updates + Visualizador por Jogo**:
+  - Criação automática de `<console>/mods/` para consoles compatíveis (**Switch/Ryujinx**, **Switch/Eden**, **Wii U**, **3DS**, **GameCube**, **PSP** e **PS3**).
+  - No **Switch (Ryujinx)**, injeção automática em `autoload_dirs` (`Config.json`) para carregamento automático de Updates e DLCs `.nsp`/`.xci`, além de sincronização de pastas de mods (`romfs`/`exefs`/`cheats`) para `portable/mods/contents/<TitleID>/` mesmo em drives de nuvem (`G:\`).
+  - Nova opção **Mods, DLCs e Updates** no menu de ações (`•••`) de cada jogo (e na Ficha Técnica), exibindo **Title ID**, todos os **Updates**, **DLCs** e **Mods** ativos ou detectados, status, tamanho e atalho para abrir o local no Explorer.
+- **Pastas Organizadas de BIOS, Keys e Firmware**:
+  - Pastas dedicadas (`bios/`, `keys/`, `firmware/`) com `LEIA-ME.txt`, indicadores visuais de status (`prod.keys OK`, `Firmware instalado`, `BIOS OK`), sincronização automática de `prod.keys`, botão **Abrir Emulador** e acesso rápido tanto no Gerenciador de Emuladores quanto no menu de ações (`•••`) de cada jogo.
+- **Visualizador Interativo de Controles em Alta Resolução**:
+  - Fotos padronizadas em alta qualidade dos controles oficiais (**PS5 DualSense**, **PS4 DualShock 4**, **Xbox**, **Nintendo Switch Pro** e diagrama interativo de **Teclado e Mouse**) com resposta em tempo real a cada botão, gatilho (`L2`/`R2`) e analógico pressionado no controle físico via `poll_controller_state`.
+- **Busca Automática de Gênero, Ano, Estúdio e Sinopse na Web**:
+  - Enriquecimento automático via API pública da Wikipédia (sem chave de API), classificando gêneros em português (`Plataforma`, `RPG`, `Corrida`, `Tiro`, `Luta`, `Ação e Aventura`, `Simulação`, `Beat 'em up`, `Party`, etc.) com filtro anti-falsos positivos (ex.: separa filmes de jogos e valida numeração de sequências).
+
+### Melhorias e Correções
+- **Filtro de DLCs e Updates no Scanner do Switch**: arquivos standalone de DLC/Update e pastas `romfs`/`mods`/`traduções` não aparecem mais duplicados como jogos na biblioteca, mantendo ROMs combinadas (`Base + Update + DLCs`) com título limpo.
+- **Remoção do OSD de comandos do Snes9x**: desativação automática de `DisplayInput` / `DisplayFrameCount` e desvinculação de hotkeys de exibição no `snes9x.conf`.
+- **Resolução de releases GitHub**: consulta prioritária a `/releases/latest` antes da listagem paginada (garantindo a versão mais recente do RPCS3 e demais emuladores).
+
+---
+
 ## v0.1.2 (2026-12-11) — Controles Universais, Saves Portáteis e Cascata de Capas
 
 ### Novidades

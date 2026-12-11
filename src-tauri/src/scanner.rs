@@ -29,6 +29,12 @@ pub fn clean_rom_name(filename: &str) -> String {
     let s = re_braces.replace_all(&s, " ");
     let s = re_sep.replace_all(&s, " ");
     let s = re_spaces.replace_all(&s, " ");
+    let trimmed = s.trim();
+    // Strip Switch packaging suffixes such as "- Base", "- Base + Update v1 3 0 + 7 DLCs"
+    let re_switch_suffix =
+        Regex::new(r"(?i)\s*[-–]\s*base(\s*\+.*)?$|\s*\+\s*(update|upd|dlc).*$")
+            .expect("valid regex");
+    let s = re_switch_suffix.replace_all(trimmed, "");
     let mut cleaned = s.trim().trim_matches('-').trim().to_string();
 
     // Normalize "Legend of Zelda, The" -> "The Legend of Zelda"
@@ -53,6 +59,63 @@ pub fn compute_game_id(console_id: &str, rel_path: &str) -> String {
     hasher.update(format!("{}:{}", console_id.to_lowercase(), normalized).as_bytes());
     let digest = hex::encode(hasher.finalize());
     digest[..16].to_string()
+}
+
+/// Detects standalone Nintendo Switch DLC / Update / Patch packages so only actual
+/// playable base games (including combined `Base + Update/DLC` dumps) appear in the library.
+pub fn is_switch_addon_or_update(rel_path: &str, filename: &str) -> bool {
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(filename);
+
+    // Check if any parent subfolder is explicitly named DLC / Updates
+    let path_norm = rel_path.replace('\\', "/").to_lowercase();
+    let parts: Vec<&str> = path_norm.split('/').collect();
+    if parts.len() > 1 {
+        for folder in &parts[..parts.len() - 1] {
+            if matches!(
+                *folder,
+                "dlc" | "dlcs" | "update" | "updates" | "upd" | "patch" | "patches" | "addons"
+            ) {
+                return true;
+            }
+        }
+    }
+
+    // Combined dumps like "Super Mario Odyssey - Base + Update v1.3.0.xci" or
+    // "Crash Team Racing - Base + Update v1.0.15 + 7 DLCs.xci" are playable base games!
+    let re_has_base = Regex::new(r"(?i)(^|[\s\-_\[(\+])base([\s\-_\])\+]|\b|$)").expect("valid regex");
+    if re_has_base.is_match(stem) {
+        return false;
+    }
+
+    // Nintendo Switch Title ID check: 16 hex chars starting with 0100.
+    // Base game Title IDs end in `000`; `800` is an Update; any other non-000 suffix is a DLC.
+    let re_tid = Regex::new(r"(?i)\b0100[0-9a-f]{9}([0-9a-f]{3})\b").expect("valid regex");
+    if let Some(caps) = re_tid.captures(stem) {
+        if let Some(suffix) = caps.get(1) {
+            if suffix.as_str() != "000" {
+                return true;
+            }
+        }
+    }
+
+    // Explicit standalone DLC / Update / Patch tokens in filename
+    let re_addon_token =
+        Regex::new(r"(?i)(^|[\s\-_\[(])(dlc|dlcs|update|upd|patch|addon|add-on)([\s\-_\]).]|$)")
+            .expect("valid regex");
+    if re_addon_token.is_match(stem) {
+        return true;
+    }
+
+    // Non-zero Switch update version tag `[v65536]`, `[v131072]`, `[v196608]`, etc. without "Base"
+    let re_nonzero_ver = Regex::new(r"(?i)[\[(]v([1-9][0-9]{4,})[\])]").expect("valid regex");
+    if re_nonzero_ver.is_match(stem) {
+        return true;
+    }
+
+    false
 }
 
 /// Scans ONLY the `<console>/games/` directories that currently exist inside `workspace`.
@@ -84,10 +147,42 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
             .collect();
 
         // Collect all candidate files in this console's games directory
+        // For Switch, skip descending into mod/romfs/DLC/Update folders to avoid scanning thousands of asset files
         let mut all_files: Vec<PathBuf> = Vec::new();
         for entry in WalkDir::new(&games_dir)
             .max_depth(3)
             .into_iter()
+            .filter_entry(|e| {
+                if e.depth() == 0 || !e.file_type().is_dir() {
+                    return true;
+                }
+                if matches!(emu.id.as_str(), "switch" | "switch_eden") {
+                    let name = e.file_name().to_string_lossy().to_lowercase();
+                    if matches!(
+                        name.as_str(),
+                        "dlc"
+                            | "dlcs"
+                            | "update"
+                            | "updates"
+                            | "upd"
+                            | "patch"
+                            | "patches"
+                            | "addons"
+                            | "romfs"
+                            | "exefs"
+                            | "mod"
+                            | "mods"
+                            | "cheats"
+                            | "atmosphere"
+                            | "contents"
+                    ) || name.contains("tradu")
+                        || name.contains("patch")
+                    {
+                        return false;
+                    }
+                }
+                true
+            })
             .filter_map(|e| e.ok())
         {
             if entry.file_type().is_file() {
@@ -138,6 +233,13 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
                 .unwrap_or("Unknown")
                 .to_string();
 
+            // Skip standalone Nintendo Switch DLC / Update packages (keep base & Base+Update dumps)
+            if matches!(emu.id.as_str(), "switch" | "switch_eden")
+                && is_switch_addon_or_update(&rel_path, &filename)
+            {
+                continue;
+            }
+
             let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             let game_id = compute_game_id(&emu.id, &rel_path);
             let clean_title = clean_rom_name(&filename);
@@ -151,8 +253,11 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
                 existing.rom_full_path = path.to_string_lossy().to_string();
                 existing.rom_filename = filename;
                 existing.file_size_bytes = file_size;
+                let prev_clean = existing.clean_title.clone();
                 existing.clean_title = clean_title.clone();
-                if !existing.custom_edited && existing.title.trim().is_empty() {
+                if !existing.custom_edited
+                    && (existing.title.trim().is_empty() || existing.title == prev_clean)
+                {
                     existing.title = clean_title;
                 }
                 discovered_games.push(existing);
@@ -234,5 +339,70 @@ mod tests {
         let b = compute_game_id("snes", "snes/games/Super Mario World.sfc");
         assert_eq!(a, b);
         assert_eq!(a.len(), 16);
+    }
+
+    #[test]
+    fn test_switch_dlc_and_update_filtering() {
+        // Standalone DLCs and Updates must be skipped
+        assert!(is_switch_addon_or_update(
+            "switch/games/Mario Kart 8 Deluxe - DLC - Booster Course Pass.nsp",
+            "Mario Kart 8 Deluxe - DLC - Booster Course Pass.nsp"
+        ));
+        assert!(is_switch_addon_or_update(
+            "switch/games/Sifu - DLC - Deluxe Cosmetic Pack.nsp",
+            "Sifu - DLC - Deluxe Cosmetic Pack.nsp"
+        ));
+        assert!(is_switch_addon_or_update(
+            "switch/games/Animal Crossing - New Horizons - Update v2.0.7.nsp",
+            "Animal Crossing - New Horizons - Update v2.0.7.nsp"
+        ));
+        assert!(is_switch_addon_or_update(
+            "switch/games/Pokemon Legends - Arceus - Update [v262144].nsp",
+            "Pokemon Legends - Arceus - Update [v262144].nsp"
+        ));
+        assert!(is_switch_addon_or_update(
+            "switch/games/Game [0100152000022800].nsp",
+            "Game [0100152000022800].nsp"
+        ));
+        assert!(is_switch_addon_or_update(
+            "switch/games/Game [0100152000023001].nsp",
+            "Game [0100152000023001].nsp"
+        ));
+        assert!(is_switch_addon_or_update(
+            "switch/games/DLC/Pack1.nsp",
+            "Pack1.nsp"
+        ));
+
+        // Base games & combined Base+Update/DLC dumps must be kept
+        assert!(!is_switch_addon_or_update(
+            "switch/games/Animal Crossing - New Horizons - Base [US] [v0].nsp",
+            "Animal Crossing - New Horizons - Base [US] [v0].nsp"
+        ));
+        assert!(!is_switch_addon_or_update(
+            "switch/games/Super Mario Odyssey - Base + Update v1.3.0.xci",
+            "Super Mario Odyssey - Base + Update v1.3.0.xci"
+        ));
+        assert!(!is_switch_addon_or_update(
+            "switch/games/Crash Team Racing - Nitro-Fueled - Base + Update v1.0.15 + 7 DLCs.xci",
+            "Crash Team Racing - Nitro-Fueled - Base + Update v1.0.15 + 7 DLCs.xci"
+        ));
+        assert!(!is_switch_addon_or_update(
+            "switch/games/Super Mario Bros. Wonder [010015100B514000][v0].xci",
+            "Super Mario Bros. Wonder [010015100B514000][v0].xci"
+        ));
+
+        // Clean titles should strip "- Base" and "+ Update / DLCs"
+        assert_eq!(
+            clean_rom_name("Animal Crossing - New Horizons - Base [US] [v0].nsp"),
+            "Animal Crossing - New Horizons"
+        );
+        assert_eq!(
+            clean_rom_name("Crash Team Racing - Nitro-Fueled - Base + Update v1.0.15 + 7 DLCs.xci"),
+            "Crash Team Racing - Nitro-Fueled"
+        );
+        assert_eq!(
+            clean_rom_name("Super Mario Odyssey - Base + Update v1.3.0.xci"),
+            "Super Mario Odyssey"
+        );
     }
 }

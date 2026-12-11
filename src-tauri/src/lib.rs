@@ -10,9 +10,9 @@ mod workspace;
 
 use embed::EmbedManager;
 use models::{
-    ActiveGameSession, Catalog, ConnectedController, ControllerConfig, EmulatorStatus, GameEntry,
-    GameSaveInfo, InstalledEmulatorInfo, MetadataSettings, ReleaseCheckResult, ScanResult,
-    UpdateGamePayload, WorkspaceStatus,
+    ActiveGameSession, Catalog, ConnectedController, ControllerConfig, ControllerLiveState,
+    EmulatorStatus, GameAddonsReport, GameEntry, GameSaveInfo, InstalledEmulatorInfo,
+    MetadataSettings, ReleaseCheckResult, ScanResult, UpdateGamePayload, WorkspaceStatus,
 };
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State, WindowEvent};
@@ -71,6 +71,9 @@ async fn get_emulators_status(
         let installed = exe_path.is_some();
         let games_dir = workspace::console_games_dir(&ws, &entry.id);
         let saves_dir = workspace::console_saves_dir(&ws, &entry.id);
+        let games_dir_exists = games_dir.is_dir();
+        let sys_files =
+            saves::inspect_console_system_files(&ws, &entry.id, installed || games_dir_exists);
         let games_count = cache
             .as_ref()
             .map(|c| c.games.iter().filter(|g| g.console_id == entry.id).count())
@@ -85,9 +88,18 @@ async fn get_emulators_status(
             executable_path: exe_path.map(|p| p.to_string_lossy().to_string()),
             games_dir: games_dir.to_string_lossy().to_string(),
             saves_dir: saves_dir.to_string_lossy().to_string(),
-            games_dir_exists: games_dir.is_dir(),
+            games_dir_exists,
             saves_configured: manifest_info.map(|i| i.saves_configured).unwrap_or(false),
             games_count,
+            bios_dir: sys_files.bios_dir,
+            bios_label: sys_files.bios_label,
+            bios_ready: sys_files.bios_ready,
+            bios_files_count: sys_files.bios_files_count,
+            firmware_dir: sys_files.firmware_dir,
+            firmware_ready: sys_files.firmware_ready,
+            firmware_files_count: sys_files.firmware_files_count,
+            mods_dir: sys_files.mods_dir,
+            mods_count: sys_files.mods_count,
             entry,
         });
     }
@@ -237,6 +249,27 @@ fn get_game_save_info(
 }
 
 #[tauri::command]
+fn get_game_addons(
+    workspace_path: String,
+    console_id: String,
+    game_title: String,
+    rom_filename: String,
+    rom_full_path: String,
+) -> Result<GameAddonsReport, String> {
+    let ws = PathBuf::from(&workspace_path);
+    if console_id == "switch" {
+        saves::sync_switch_mods(&ws);
+    }
+    Ok(saves::inspect_game_addons(
+        &ws,
+        &console_id,
+        &game_title,
+        &rom_filename,
+        &rom_full_path,
+    ))
+}
+
+#[tauri::command]
 fn detach_embedded_game(app: AppHandle, embed_mgr: State<'_, EmbedManager>) -> Result<(), String> {
     embed_mgr.detach_active(&app)
 }
@@ -307,6 +340,11 @@ fn list_connected_controllers() -> Vec<ConnectedController> {
 }
 
 #[tauri::command]
+fn poll_controller_state(joystick_index: Option<u32>) -> ControllerLiveState {
+    controls::poll_controller_live_state(joystick_index)
+}
+
+#[tauri::command]
 fn get_controller_config(workspace_path: String) -> ControllerConfig {
     let ws = PathBuf::from(&workspace_path);
     controls::load_controller_config(&ws)
@@ -323,17 +361,56 @@ fn save_and_apply_controller_config(
 }
 
 #[tauri::command]
+async fn open_emulator_gui(
+    workspace_path: String,
+    emulator_id: String,
+    catalog_url: Option<String>,
+) -> Result<(), String> {
+    let ws = PathBuf::from(&workspace_path);
+    let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
+    let entry = catalog::find_emulator_entry(&cat, &emulator_id)?;
+    let emu_dir = workspace::emulators_dir(&ws).join(&entry.id);
+    let exe_path = downloader::find_emulator_executable(&emu_dir, entry)
+        .ok_or_else(|| format!("Emulador {} não está instalado.", entry.name))?;
+
+    // Sync keys/saves right before opening the emulator GUI (crucial for Ryujinx firmware install)
+    let _ = workspace::ensure_console_directories(&ws, &entry.id);
+    let _ = saves::configure_emulator_saves(&ws, &entry.id, &emu_dir);
+
+    let mut cmd = std::process::Command::new(&exe_path);
+    if let Some(parent) = exe_path.parent() {
+        cmd.current_dir(parent);
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Falha ao abrir {}: {}", entry.name, e))?;
+    Ok(())
+}
+
+#[tauri::command]
 fn open_path_in_explorer(path: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
+    if !target.exists() {
+        // If user clicks a managed folder before it exists on disk, create it cleanly
+        if target.extension().is_none() {
+            let _ = std::fs::create_dir_all(&target);
+        }
+    }
     if !target.exists() {
         return Err(format!("Caminho '{}' não existe.", path));
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
+        if target.is_file() {
+            std::process::Command::new("explorer")
+                .arg(format!("/select,{}", target.display()))
+                .spawn()
+                .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
+        } else {
+            std::process::Command::new("explorer")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
+        }
     }
     Ok(())
 }
@@ -378,6 +455,7 @@ pub fn run() {
             load_embedded_game,
             save_and_stop_embedded_game,
             get_game_save_info,
+            get_game_addons,
             detach_embedded_game,
             toggle_embedded_fullscreen,
             focus_embedded_game,
@@ -386,8 +464,10 @@ pub fn run() {
             update_game_metadata,
             set_game_cover,
             list_connected_controllers,
+            poll_controller_state,
             get_controller_config,
             save_and_apply_controller_config,
+            open_emulator_gui,
             open_path_in_explorer,
         ])
         .run(tauri::generate_context!())

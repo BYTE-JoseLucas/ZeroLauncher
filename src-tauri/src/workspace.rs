@@ -47,7 +47,31 @@ pub fn console_saves_dir(workspace: &Path, console_id: &str) -> PathBuf {
     console_dir(workspace, console_id).join("saves")
 }
 
-/// Idempotently creates <console>/games/ and <console>/saves/ on demand.
+pub fn console_bios_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    console_dir(workspace, console_id).join("bios")
+}
+
+pub fn console_keys_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    console_dir(workspace, console_id).join("keys")
+}
+
+pub fn console_firmware_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    console_dir(workspace, console_id).join("firmware")
+}
+
+pub fn console_mods_dir(workspace: &Path, console_id: &str) -> PathBuf {
+    console_dir(workspace, console_id).join("mods")
+}
+
+pub fn console_supports_mods(console_id: &str) -> bool {
+    matches!(
+        console_id,
+        "switch" | "switch_eden" | "wiiu" | "3ds" | "gamecube" | "psp" | "ps3"
+    )
+}
+
+/// Idempotently creates `<console>/games/`, `<console>/saves/`, and console-specific
+/// system folders (`bios/` for PS1/PS2; `keys/` and `firmware/` for Switch) on demand.
 /// Never overwrites existing files or saves.
 pub fn ensure_console_directories(
     workspace: &Path,
@@ -60,6 +84,34 @@ pub fn ensure_console_directories(
         .map_err(|e| format!("Erro ao criar pasta de jogos '{}': {}", games.display(), e))?;
     fs::create_dir_all(&saves)
         .map_err(|e| format!("Erro ao criar pasta de saves '{}': {}", saves.display(), e))?;
+
+    match console_id {
+        "ps1" | "ps2" | "nds" | "xbox" => {
+            let bios = console_bios_dir(workspace, console_id);
+            fs::create_dir_all(&bios)
+                .map_err(|e| format!("Erro ao criar pasta de BIOS '{}': {}", bios.display(), e))?;
+        }
+        "switch" | "switch_eden" => {
+            let keys = console_keys_dir(workspace, console_id);
+            let fw = console_firmware_dir(workspace, console_id);
+            fs::create_dir_all(&keys)
+                .map_err(|e| format!("Erro ao criar pasta de keys '{}': {}", keys.display(), e))?;
+            fs::create_dir_all(&fw)
+                .map_err(|e| format!("Erro ao criar pasta de firmware '{}': {}", fw.display(), e))?;
+        }
+        "ps3" | "psvita" => {
+            let fw = console_firmware_dir(workspace, console_id);
+            fs::create_dir_all(&fw)
+                .map_err(|e| format!("Erro ao criar pasta de firmware '{}': {}", fw.display(), e))?;
+        }
+        _ => {}
+    }
+
+    if console_supports_mods(console_id) {
+        let mods = console_mods_dir(workspace, console_id);
+        fs::create_dir_all(&mods)
+            .map_err(|e| format!("Erro ao criar pasta de mods '{}': {}", mods.display(), e))?;
+    }
 
     Ok((games, saves))
 }

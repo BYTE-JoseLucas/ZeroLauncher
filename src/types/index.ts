@@ -1,4 +1,25 @@
-export type ConsoleId = "snes" | "ps1" | "ps2" | "gamecube" | "switch";
+export type ConsoleId =
+  | "snes"
+  | "ps1"
+  | "ps2"
+  | "gamecube"
+  | "switch"
+  | "psp"
+  | "gba"
+  | "nes"
+  | "wiiu"
+  | "ps3"
+  | "nds"
+  | "3ds"
+  | "dreamcast"
+  | "n64"
+  | "megadrive"
+  | "switch_eden"
+  | "xbox360"
+  | "xbox"
+  | "psvita"
+  | "ps4"
+  | (string & {});
 export type ConsoleFilter = "all" | ConsoleId;
 
 export interface EmulatorCatalogEntry {
@@ -22,6 +43,10 @@ export interface EmulatorCatalogEntry {
   libretro_system_name: string | null;
   requires_bios: boolean;
   bios_note: string | null;
+  tier?: "S" | "A" | "B" | string | null;
+  rating?: number | null;
+  pros?: string | null;
+  cons?: string | null;
 }
 
 export interface InstalledEmulatorInfo {
@@ -82,6 +107,15 @@ export interface EmulatorStatus {
   games_dir_exists: boolean;
   saves_configured: boolean;
   games_count: number;
+  bios_dir: string | null;
+  bios_label: string | null;
+  bios_ready: boolean;
+  bios_files_count: number;
+  firmware_dir: string | null;
+  firmware_ready: boolean;
+  firmware_files_count: number;
+  mods_dir: string | null;
+  mods_count: number;
 }
 
 export interface ScanResult {
@@ -141,6 +175,24 @@ export interface GameSaveInfo {
   files_count: number;
 }
 
+export interface GameAddonItem {
+  name: string;
+  kind: "mod" | "dlc" | "update" | string;
+  status: "active" | "autoload" | "bundled" | "detected" | string;
+  source: string;
+  path: string;
+  size_bytes: number;
+  version: string | null;
+  enabled: boolean;
+}
+
+export interface GameAddonsReport {
+  console_id: string;
+  mods_dir: string | null;
+  title_id: string | null;
+  items: GameAddonItem[];
+}
+
 export interface GameSessionEvent {
   game_id: string;
   status: "launching" | "embedded" | "detached" | "ended" | "fallback";
@@ -156,6 +208,19 @@ export interface ConnectedController {
   display_name: string;
   num_buttons: number;
   num_axes: number;
+}
+
+export interface ControllerLiveState {
+  connected: boolean;
+  index: number;
+  controller_type: string;
+  pressed: string[];
+  left_x: number;
+  left_y: number;
+  right_x: number;
+  right_y: number;
+  l2_value: number;
+  r2_value: number;
 }
 
 export interface KeyboardBindings {

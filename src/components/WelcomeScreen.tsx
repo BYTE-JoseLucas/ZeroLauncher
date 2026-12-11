@@ -3,12 +3,12 @@ import {
   AlertTriangle,
   FolderOpen,
   FolderPlus,
-  Gamepad2,
   HardDrive,
   Loader2,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import appLogo from "@/assets/logo.png";
 import { pickFolderDialog } from "@/services/api";
 
 interface WelcomeScreenProps {
@@ -70,13 +70,18 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       <div className="relative z-10 w-full max-w-2xl">
         {/* Header / Brand */}
         <div className="mb-8 flex flex-col items-center text-center">
-          <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-600 to-indigo-700 shadow-lg shadow-violet-900/40">
-            <Gamepad2 className="h-8 w-8 text-white" />
-          </div>
+          <img
+            src={appLogo}
+            alt="ZeroLauncher"
+            className="mb-5 h-20 w-20 rounded-2xl shadow-xl shadow-[#6d5dfc]/30 ring-1 ring-white/10"
+          />
           <h1 className="text-3xl font-bold tracking-tight text-white">
             ZeroLauncher
           </h1>
-          <p className="mt-2 max-w-lg text-sm leading-relaxed text-zinc-400">
+          <p className="mt-1 text-xs font-medium tracking-wide text-[#8b92a8]">
+            All your emulators. One clean hub.
+          </p>
+          <p className="mt-2.5 max-w-lg text-sm leading-relaxed text-zinc-400">
             Sua biblioteca de emuladores 100% portátil. Jogos, saves, capas e
             emuladores organizados em uma única pasta — pronta para backup ou
             sincronização.

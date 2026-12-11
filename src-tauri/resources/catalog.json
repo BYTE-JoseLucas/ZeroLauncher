@@ -1,82 +1,58 @@
 {
-  "schema_version": 1,
-  "updated_at": "2026-12-11T05:19:07Z",
+  "schema_version": 2,
+  "updated_at": "2026-12-11T19:35:00Z",
   "emulators": [
     {
-      "id": "snes",
-      "name": "Snes9x",
-      "console_name": "SNES",
-      "console_full_name": "Super Nintendo",
-      "description": "Emulador rápido, preciso e portátil de Super Nintendo (SNES / Super Famicom).",
-      "source_type": "github",
-      "repo": "snes9xgit/snes9x",
-      "api_base": null,
-      "asset_pattern": "(?i)snes9x-.*-win32-x64\\.zip$",
-      "download_url": "https://github.com/snes9xgit/snes9x/releases/download/1.63/snes9x-1.63-win32-x64.zip",
-      "latest_version": "1.63",
-      "executable_name": "snes9x-x64.exe",
+      "id": "gamecube",
+      "name": "Dolphin",
+      "console_name": "GameCube / Wii",
+      "console_full_name": "Nintendo GameCube & Wii",
+      "tier": "S",
+      "rating": 9.9,
+      "description": "Emulador de referência absoluta para GameCube e Nintendo Wii com upscaling 4K, texturas HD e formato RVZ compacto.",
+      "pros": "Compatibilidade quase 100%, roda GameCube + Wii em 4K, suporte a .rvz e modo portátil nativo.",
+      "cons": "Jogos de Wii que usam Wiimote exigem um pequeno ajuste inicial de controle.",
+      "source_type": "dolphin",
+      "repo": "dolphin-emu/dolphin",
+      "api_base": "https://dolphin-emu.org/update/latest/beta",
+      "asset_pattern": "(?i)dolphin-.*-x64\\.7z$",
+      "download_url": "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-x64.7z",
+      "latest_version": "2609b",
+      "executable_name": "Dolphin.exe",
       "executable_fallbacks": [
-        "snes9x-x64.exe",
-        "snes9x.exe"
+        "Dolphin.exe"
       ],
       "rom_extensions": [
-        "sfc",
-        "smc",
-        "fig",
-        "swc",
-        "zip"
+        "rvz",
+        "iso",
+        "gcm",
+        "gcz",
+        "wbfs",
+        "ciso",
+        "wia",
+        "dol"
       ],
       "launch_args": [
+        "-b",
+        "-e",
         "{rom_path}"
       ],
-      "screenscraper_system_id": 4,
-      "rawg_platform_id": 79,
-      "libretro_system_name": "Nintendo - Super Nintendo Entertainment System",
+      "screenscraper_system_id": 13,
+      "rawg_platform_id": 105,
+      "libretro_system_name": "Nintendo - GameCube",
       "requires_bios": false,
       "bios_note": null
-    },
-    {
-      "id": "ps1",
-      "name": "DuckStation",
-      "console_name": "PS1",
-      "console_full_name": "PlayStation 1",
-      "description": "Emulador moderno de PlayStation 1 com alta precisão, upscaling e modo portátil nativo.",
-      "source_type": "github",
-      "repo": "stenzek/duckstation",
-      "api_base": null,
-      "asset_pattern": "(?i)duckstation-windows-x64-release\\.zip$",
-      "download_url": "https://github.com/stenzek/duckstation/releases/download/preview/duckstation-windows-x64-release.zip",
-      "latest_version": "preview",
-      "executable_name": "duckstation-qt-x64-ReleaseLTCG.exe",
-      "executable_fallbacks": [
-        "duckstation-qt",
-        "duckstation"
-      ],
-      "rom_extensions": [
-        "chd",
-        "cue",
-        "pbp",
-        "m3u",
-        "iso",
-        "bin"
-      ],
-      "launch_args": [
-        "-batch",
-        "--",
-        "{rom_path}"
-      ],
-      "screenscraper_system_id": 57,
-      "rawg_platform_id": 27,
-      "libretro_system_name": "Sony - PlayStation",
-      "requires_bios": true,
-      "bios_note": "Requer arquivo de BIOS do PS1 fornecido pelo usuário na pasta .emulators/ps1/bios/."
     },
     {
       "id": "ps2",
       "name": "PCSX2",
       "console_name": "PS2",
       "console_full_name": "PlayStation 2",
-      "description": "Principal emulador de PlayStation 2 para Windows com interface Qt e alta compatibilidade.",
+      "tier": "S",
+      "rating": 9.8,
+      "description": "Principal emulador de PlayStation 2 para Windows com interface Qt moderna, Vulkan/D3D12 e patches automáticos.",
+      "pros": "Compatibilidade >99%, upscaling 4K/8K, patches de 60 FPS e widescreen integrados.",
+      "cons": "Exige arquivo de BIOS do PS2 fornecido pelo usuário.",
       "source_type": "github",
       "repo": "PCSX2/pcsx2",
       "api_base": null,
@@ -105,41 +81,346 @@
       "rawg_platform_id": 15,
       "libretro_system_name": "Sony - PlayStation 2",
       "requires_bios": true,
-      "bios_note": "Requer arquivo de BIOS do PS2 fornecido pelo usuário na pasta .emulators/ps2/bios/."
+      "bios_note": "Requer arquivo de BIOS do PS2 fornecido pelo usuário na pasta ps2/bios/."
     },
     {
-      "id": "gamecube",
-      "name": "Dolphin",
-      "console_name": "GameCube",
-      "console_full_name": "Nintendo GameCube",
-      "description": "Emulador de referência para Nintendo GameCube e Wii com suporte a RVZ e modo portátil.",
-      "source_type": "dolphin",
-      "repo": "dolphin-emu/dolphin",
-      "api_base": "https://dolphin-emu.org/update/latest/beta",
-      "asset_pattern": "(?i)dolphin-.*-x64\\.7z$",
-      "download_url": "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-x64.7z",
-      "latest_version": "2609b",
-      "executable_name": "Dolphin.exe",
+      "id": "ps1",
+      "name": "DuckStation",
+      "console_name": "PS1",
+      "console_full_name": "PlayStation 1",
+      "tier": "S",
+      "rating": 9.8,
+      "description": "Emulador moderno de PlayStation 1 com correção de geometria PGXP, alta precisão e modo portátil nativo.",
+      "pros": "Elimina tremida de polígonos (PGXP), super leve, suporte a .chd e upscaling nítido.",
+      "cons": "Exige arquivo de BIOS do PS1 fornecido pelo usuário.",
+      "source_type": "github",
+      "repo": "stenzek/duckstation",
+      "api_base": null,
+      "asset_pattern": "(?i)duckstation-windows-x64-release\\.zip$",
+      "download_url": "https://github.com/stenzek/duckstation/releases/download/preview/duckstation-windows-x64-release.zip",
+      "latest_version": "preview",
+      "executable_name": "duckstation-qt-x64-ReleaseLTCG.exe",
       "executable_fallbacks": [
-        "Dolphin.exe"
+        "duckstation-qt",
+        "duckstation"
       ],
       "rom_extensions": [
-        "rvz",
+        "chd",
+        "cue",
+        "pbp",
+        "m3u",
         "iso",
-        "gcm",
-        "gcz",
-        "ciso",
-        "wia",
-        "dol"
+        "bin"
       ],
       "launch_args": [
-        "-b",
-        "-e",
+        "-batch",
+        "--",
         "{rom_path}"
       ],
-      "screenscraper_system_id": 13,
-      "rawg_platform_id": 105,
-      "libretro_system_name": "Nintendo - GameCube",
+      "screenscraper_system_id": 57,
+      "rawg_platform_id": 27,
+      "libretro_system_name": "Sony - PlayStation",
+      "requires_bios": true,
+      "bios_note": "Requer arquivo de BIOS do PS1 fornecido pelo usuário na pasta ps1/bios/."
+    },
+    {
+      "id": "psp",
+      "name": "PPSSPP",
+      "console_name": "PSP",
+      "console_full_name": "PlayStation Portable",
+      "tier": "S",
+      "rating": 9.8,
+      "description": "Emulador de referência para PlayStation Portable (PSP): ultraleve, rápido e pronto para rodar em 4K.",
+      "pros": "Extremamente leve e veloz, dispensa BIOS, saves instantâneos e excelente suporte a controles.",
+      "cons": "Pouquíssimos jogos específicos ainda apresentam pequenos glitches visuais.",
+      "source_type": "github",
+      "repo": "hrydgard/ppsspp",
+      "api_base": null,
+      "asset_pattern": "(?i)PPSSPP-.*-Windows-x64\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "PPSSPPWindows64.exe",
+      "executable_fallbacks": [
+        "PPSSPPWindows64.exe",
+        "PPSSPPWindows.exe",
+        "ppsspp"
+      ],
+      "rom_extensions": [
+        "iso",
+        "cso",
+        "chd",
+        "pbp"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 61,
+      "rawg_platform_id": 17,
+      "libretro_system_name": "Sony - PlayStation Portable",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "gba",
+      "name": "mGBA",
+      "console_name": "GBA / GB",
+      "console_full_name": "Game Boy Advance & Game Boy",
+      "tier": "S",
+      "rating": 9.7,
+      "description": "Emulador portátil de altíssima precisão para Game Boy Advance, Game Boy Color e Game Boy clássico.",
+      "pros": "Precisão altíssima, leve, dispensa BIOS, fast-forward e suporte a Link Cable local.",
+      "cons": "Interface minimalista (embora super prática e estável).",
+      "source_type": "github",
+      "repo": "mgba-emu/mgba",
+      "api_base": null,
+      "asset_pattern": "(?i)mGBA-.*-win64\\.7z$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "mGBA.exe",
+      "executable_fallbacks": [
+        "mGBA.exe",
+        "mgba"
+      ],
+      "rom_extensions": [
+        "gba",
+        "gbc",
+        "gb",
+        "zip",
+        "7z"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 12,
+      "rawg_platform_id": 24,
+      "libretro_system_name": "Nintendo - Game Boy Advance",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "nes",
+      "name": "Mesen",
+      "console_name": "NES / Retrô",
+      "console_full_name": "Nintendo Entertainment System (Multi-Retrô)",
+      "tier": "S",
+      "rating": 9.7,
+      "description": "Emulador cycle-accurate de referência para NES, SNES, GB/GBC/GBA, PC Engine e Master System com suporte a HD Packs.",
+      "pros": "Precisão nível hardware, baixíssima latência, suporta vários consoles 8/16-bit e packs HD.",
+      "cons": "Usa um pouco mais de CPU que emuladores antigos em PCs muito básicos.",
+      "source_type": "github",
+      "repo": "SourMesen/Mesen2",
+      "api_base": null,
+      "asset_pattern": "(?i)Mesen_.*_Windows\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "Mesen.exe",
+      "executable_fallbacks": [
+        "Mesen.exe",
+        "mesen"
+      ],
+      "rom_extensions": [
+        "nes",
+        "fds",
+        "unf",
+        "sfc",
+        "smc",
+        "gb",
+        "gbc",
+        "gba",
+        "pce",
+        "sms",
+        "gg",
+        "zip"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 3,
+      "rawg_platform_id": 49,
+      "libretro_system_name": "Nintendo - Nintendo Entertainment System",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "snes",
+      "name": "Snes9x",
+      "console_name": "SNES",
+      "console_full_name": "Super Nintendo",
+      "tier": "A",
+      "rating": 9.4,
+      "description": "Emulador rápido, preciso e portátil de Super Nintendo (SNES / Super Famicom).",
+      "pros": "Ultra leve, abre instantaneamente, compatibilidade ~99% e muito fácil de usar.",
+      "cons": "Interface clássica Win32 e precisão ligeiramente inferior ao Mesen em casos raros.",
+      "source_type": "github",
+      "repo": "snes9xgit/snes9x",
+      "api_base": null,
+      "asset_pattern": "(?i)snes9x-.*-win32-x64\\.zip$",
+      "download_url": "https://github.com/snes9xgit/snes9x/releases/download/1.63/snes9x-1.63-win32-x64.zip",
+      "latest_version": "1.63",
+      "executable_name": "snes9x-x64.exe",
+      "executable_fallbacks": [
+        "snes9x-x64.exe",
+        "snes9x.exe"
+      ],
+      "rom_extensions": [
+        "sfc",
+        "smc",
+        "fig",
+        "swc",
+        "zip"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 4,
+      "rawg_platform_id": 79,
+      "libretro_system_name": "Nintendo - Super Nintendo Entertainment System",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "wiiu",
+      "name": "Cemu",
+      "console_name": "Wii U",
+      "console_full_name": "Nintendo Wii U",
+      "tier": "A",
+      "rating": 9.4,
+      "description": "Emulador open-source de Nintendo Wii U com Vulkan maduro e Graphic Packs em 4K/60+ FPS.",
+      "pros": "Desempenho incrível (Breath of the Wild em 4K 60+ FPS), Graphic Packs e suporte a .wua.",
+      "cons": "Jogos que usam muito a tela do GamePad pedem alternar a visão.",
+      "source_type": "github",
+      "repo": "cemu-project/Cemu",
+      "api_base": null,
+      "asset_pattern": "(?i)cemu-.*-windows-x64\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "Cemu.exe",
+      "executable_fallbacks": [
+        "Cemu.exe",
+        "cemu"
+      ],
+      "rom_extensions": [
+        "wua",
+        "wux",
+        "wud",
+        "rpx"
+      ],
+      "launch_args": [
+        "-g",
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 18,
+      "rawg_platform_id": 10,
+      "libretro_system_name": "Nintendo - Wii U",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "ps3",
+      "name": "RPCS3",
+      "console_name": "PS3",
+      "console_full_name": "PlayStation 3",
+      "tier": "A",
+      "rating": 9.3,
+      "description": "Emulador líder de PlayStation 3 em código aberto, capaz de rodar centenas de exclusivos em 4K e 60 FPS.",
+      "pros": "Atualizações frequentes, ~70% da biblioteca jogável e upscaling 4K em exclusivos.",
+      "cons": "Exige CPU moderna (6–8+ núcleos) e instalação do firmware oficial PS3UPDAT.PUP.",
+      "source_type": "github",
+      "repo": "RPCS3/rpcs3-binaries-win",
+      "api_base": null,
+      "asset_pattern": "(?i)rpcs3-.*_win64.*\\.7z$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "rpcs3.exe",
+      "executable_fallbacks": [
+        "rpcs3.exe"
+      ],
+      "rom_extensions": [
+        "bin",
+        "iso",
+        "pkg"
+      ],
+      "launch_args": [
+        "--no-gui",
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 59,
+      "rawg_platform_id": 16,
+      "libretro_system_name": "Sony - PlayStation 3",
+      "requires_bios": true,
+      "bios_note": "Requer firmware oficial do PS3 (PS3UPDAT.PUP) colocado em ps3/firmware/ e instalado via RPCS3 → File → Install Firmware."
+    },
+    {
+      "id": "nds",
+      "name": "melonDS",
+      "console_name": "NDS",
+      "console_full_name": "Nintendo DS",
+      "tier": "A",
+      "rating": 9.2,
+      "description": "Emulador moderno e preciso de Nintendo DS / DSi com upscaling 3D em OpenGL e modo portátil.",
+      "pros": "Alta precisão, renderização 3D em HD, emulação de Wi-Fi e modo portátil limpo.",
+      "cons": "Layout das 2 telas exige escolher disposição; BIOS do DS recomendada para modo DSi.",
+      "source_type": "github",
+      "repo": "melonDS-emu/melonDS",
+      "api_base": null,
+      "asset_pattern": "(?i)melonDS-.*-windows-x86_64\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "melonDS.exe",
+      "executable_fallbacks": [
+        "melonDS.exe",
+        "melonds"
+      ],
+      "rom_extensions": [
+        "nds",
+        "dsi",
+        "zip",
+        "7z"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 15,
+      "rawg_platform_id": 9,
+      "libretro_system_name": "Nintendo - Nintendo DS",
+      "requires_bios": true,
+      "bios_note": "Opcional para jogos DS padrão; recomendado colocar bios7.bin, bios9.bin e firmware.bin em nds/bios/."
+    },
+    {
+      "id": "3ds",
+      "name": "Azahar",
+      "console_name": "3DS",
+      "console_full_name": "Nintendo 3DS",
+      "tier": "A",
+      "rating": 9.1,
+      "description": "Sucessor comunitário unificado do Citra/Lime3DS para Nintendo 3DS com Vulkan e upscaling HD.",
+      "pros": "Ativamente mantido, ótima compatibilidade, Vulkan e suporte a texturas customizadas.",
+      "cons": "Pequenas travadinhas de compilação de shaders na primeira vez; ROMs criptografadas pedem descriptografia.",
+      "source_type": "github",
+      "repo": "azahar-emu/azahar",
+      "api_base": null,
+      "asset_pattern": "(?i)^azahar-windows-msvc-[0-9.]+\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "azahar.exe",
+      "executable_fallbacks": [
+        "azahar.exe",
+        "azahar-qt.exe",
+        "azahar"
+      ],
+      "rom_extensions": [
+        "cci",
+        "3ds",
+        "cxi",
+        "cia",
+        "app"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 17,
+      "rawg_platform_id": 8,
+      "libretro_system_name": "Nintendo - Nintendo 3DS",
       "requires_bios": false,
       "bios_note": null
     },
@@ -148,7 +429,11 @@
       "name": "Ryujinx (Ryubing)",
       "console_name": "Switch",
       "console_full_name": "Nintendo Switch",
-      "description": "Fork comunitário mantido do emulador Ryujinx para Nintendo Switch com modo portátil.",
+      "tier": "A",
+      "rating": 9.0,
+      "description": "Fork comunitário mantido do Ryujinx para Nintendo Switch com foco em precisão, estabilidade e modo portátil.",
+      "pros": "Alta estabilidade, roda grandes lançamentos, suporte a mods de 60 FPS, DLCs e updates.",
+      "cons": "Exige prod.keys e firmware; alguns jogos rodam mais leves em forks do Yuzu (ex.: Eden).",
       "source_type": "forgejo",
       "repo": "ryubing/ryujinx",
       "api_base": "https://git.ryujinx.app/api/v1",
@@ -173,7 +458,295 @@
       "rawg_platform_id": 7,
       "libretro_system_name": "Nintendo - Nintendo Switch",
       "requires_bios": true,
-      "bios_note": "Requer prod.keys e firmware do Switch fornecidos pelo usuário na pasta .emulators/switch/portable/system/."
+      "bios_note": "Requer prod.keys em switch/keys/ e firmware (.zip) em switch/firmware/ (instalado via Ryujinx → Tools → Install Firmware)."
+    },
+    {
+      "id": "dreamcast",
+      "name": "Flycast",
+      "console_name": "Dreamcast",
+      "console_full_name": "Sega Dreamcast",
+      "tier": "A",
+      "rating": 9.0,
+      "description": "Emulador moderno de Sega Dreamcast, NAOMI e Atomiswave com Vulkan, widescreen e suporte a CHD.",
+      "pros": "Dispensa BIOS (HLE integrado), ótimo desempenho em Vulkan e suporte a .chd e jogos arcade.",
+      "cons": "Interface menos polida que DuckStation/PCSX2; certos jogos ficam melhores com BIOS real.",
+      "source_type": "github",
+      "repo": "flyinghead/flycast",
+      "api_base": null,
+      "asset_pattern": "(?i)flycast-win64-.*\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "flycast.exe",
+      "executable_fallbacks": [
+        "flycast.exe"
+      ],
+      "rom_extensions": [
+        "chd",
+        "cdi",
+        "gdi",
+        "cue",
+        "zip"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 23,
+      "rawg_platform_id": 106,
+      "libretro_system_name": "Sega - Dreamcast",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "n64",
+      "name": "RMG",
+      "console_name": "N64",
+      "console_full_name": "Nintendo 64",
+      "tier": "A",
+      "rating": 9.0,
+      "description": "Rosalie's Mupen GUI: interface moderna para Mupen64Plus com plugins GLideN64 e ParaLLEl-RDP.",
+      "pros": "Interface limpa, dispensa BIOS, modo portátil nativo e ótima fidelidade gráfica.",
+      "cons": "Alguns títulos raros de N64 exigem alternar o plugin gráfico nas opções.",
+      "source_type": "github",
+      "repo": "Rosalie241/RMG",
+      "api_base": null,
+      "asset_pattern": "(?i)RMG-Portable-Windows64-.*\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "RMG.exe",
+      "executable_fallbacks": [
+        "RMG.exe"
+      ],
+      "rom_extensions": [
+        "z64",
+        "n64",
+        "v64",
+        "zip",
+        "7z"
+      ],
+      "launch_args": [
+        "-q",
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 14,
+      "rawg_platform_id": 83,
+      "libretro_system_name": "Nintendo - Nintendo 64",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "megadrive",
+      "name": "Ares",
+      "console_name": "Mega Drive",
+      "console_full_name": "Sega Mega Drive / Genesis (Multi-Sistema)",
+      "tier": "A",
+      "rating": 9.0,
+      "description": "Emulador multi-sistema focado em preservação e fidelidade ao hardware real (Mega Drive, Master System, N64, SNES e mais).",
+      "pros": "Fidelidade excepcional ao hardware original; cobre mais de 15 sistemas retrô em 1 executável.",
+      "cons": "Menos opções de upscaling pesado que DuckStation/Dolphin; pede CPU razoável.",
+      "source_type": "github",
+      "repo": "ares-emulator/ares",
+      "api_base": null,
+      "asset_pattern": "(?i)^ares-windows-x64\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "ares.exe",
+      "executable_fallbacks": [
+        "ares.exe"
+      ],
+      "rom_extensions": [
+        "md",
+        "gen",
+        "smd",
+        "bin",
+        "sms",
+        "gg",
+        "32x",
+        "zip"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 1,
+      "rawg_platform_id": 167,
+      "libretro_system_name": "Sega - Mega Drive - Genesis",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "switch_eden",
+      "name": "Eden",
+      "console_name": "Switch (Eden)",
+      "console_full_name": "Nintendo Switch (Alternativo)",
+      "tier": "B",
+      "rating": 8.7,
+      "description": "Emulador alternativo de Nintendo Switch (fork comunitário baseado em Yuzu) focado em alta taxa de FPS.",
+      "pros": "Costuma entregar mais FPS ou menor uso de CPU que o Ryujinx em diversos títulos 3D.",
+      "cons": "Menor foco em precisão pura que o Ryujinx; exige prod.keys e firmware.",
+      "source_type": "forgejo",
+      "repo": "eden-emu/eden",
+      "api_base": "https://git.eden-emu.dev/api/v1",
+      "asset_pattern": "(?i)Eden-Windows-.*-amd64-msvc-standard\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "eden.exe",
+      "executable_fallbacks": [
+        "eden.exe",
+        "eden"
+      ],
+      "rom_extensions": [
+        "nsp",
+        "xci",
+        "nca",
+        "nro"
+      ],
+      "launch_args": [
+        "-f",
+        "-g",
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 225,
+      "rawg_platform_id": 7,
+      "libretro_system_name": "Nintendo - Nintendo Switch",
+      "requires_bios": true,
+      "bios_note": "Requer prod.keys em switch_eden/keys/ e firmware (.zip) em switch_eden/firmware/."
+    },
+    {
+      "id": "xbox360",
+      "name": "Xenia Canary",
+      "console_name": "Xbox 360",
+      "console_full_name": "Microsoft Xbox 360",
+      "tier": "B",
+      "rating": 8.4,
+      "description": "Branch experimental mais rápido do emulador de Xbox 360 com suporte a patches de 60 FPS e resolução aumentada.",
+      "pros": "Dispensa BIOS; roda vários exclusivos (Red Dead Redemption, Forza, Halo) com ótimo FPS.",
+      "cons": "Compatibilidade desigual entre jogos e configuração avançada dependente de arquivo .toml.",
+      "source_type": "github",
+      "repo": "xenia-canary/xenia-canary-releases",
+      "api_base": null,
+      "asset_pattern": "(?i)xenia_canary_windows\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "xenia_canary.exe",
+      "executable_fallbacks": [
+        "xenia_canary.exe",
+        "xenia"
+      ],
+      "rom_extensions": [
+        "iso",
+        "xex",
+        "zar"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 33,
+      "rawg_platform_id": 14,
+      "libretro_system_name": "Microsoft - Xbox 360",
+      "requires_bios": false,
+      "bios_note": null
+    },
+    {
+      "id": "xbox",
+      "name": "xemu",
+      "console_name": "Xbox",
+      "console_full_name": "Microsoft Xbox Clássico",
+      "tier": "B",
+      "rating": 8.2,
+      "description": "Emulador open-source ativo e fiel ao hardware do Xbox original com upscaling e suporte a rede.",
+      "pros": "Projeto ativo, fiel ao hardware original e boa compatibilidade nos clássicos principais.",
+      "cons": "Setup inicial trabalhoso (exige mcpx, BIOS Complex, imagem de HDD e ISOs no formato xiso).",
+      "source_type": "github",
+      "repo": "xemu-project/xemu",
+      "api_base": null,
+      "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "xemu.exe",
+      "executable_fallbacks": [
+        "xemu.exe"
+      ],
+      "rom_extensions": [
+        "xiso",
+        "iso"
+      ],
+      "launch_args": [
+        "-dvd_path",
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 32,
+      "rawg_platform_id": 80,
+      "libretro_system_name": "Microsoft - Xbox",
+      "requires_bios": true,
+      "bios_note": "Requer arquivos de BIOS (mcpx_1.0.bin, BIOS Complex e imagem de HDD) em xbox/bios/."
+    },
+    {
+      "id": "psvita",
+      "name": "Vita3K",
+      "console_name": "PS Vita",
+      "console_full_name": "PlayStation Vita",
+      "tier": "B",
+      "rating": 7.9,
+      "description": "Único emulador funcional de PlayStation Vita em evolução contínua, com bom desempenho em títulos 2D e vários 3D.",
+      "pros": "Ativo e open-source; roda diversos exclusivos de Vita em resolução aumentada.",
+      "cons": "Compatibilidade ainda parcial (~60% jogável); requer firmware oficial do PS Vita.",
+      "source_type": "github",
+      "repo": "Vita3K/Vita3K",
+      "api_base": null,
+      "asset_pattern": "(?i)^windows-latest\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "Vita3K.exe",
+      "executable_fallbacks": [
+        "Vita3K.exe",
+        "vita3k"
+      ],
+      "rom_extensions": [
+        "vpk",
+        "zip",
+        "pkg"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 62,
+      "rawg_platform_id": 19,
+      "libretro_system_name": "Sony - PlayStation Vita",
+      "requires_bios": true,
+      "bios_note": "Requer firmware oficial do PS Vita (PSVUPDAT.PUP / PSP2UPDAT.PUP) em psvita/firmware/."
+    },
+    {
+      "id": "ps4",
+      "name": "shadPS4",
+      "console_name": "PS4",
+      "console_full_name": "PlayStation 4",
+      "tier": "B",
+      "rating": 7.8,
+      "description": "Emulador de PlayStation 4 em desenvolvimento acelerado, já capaz de rodar títulos como Bloodborne em PCs fortes.",
+      "pros": "Evolução rapidíssima e open-source; excelente promessa para exclusivos de PS4 no PC.",
+      "cons": "Estágio experimental: exige PC potente (bastante RAM/VRAM) e compatibilidade ainda limitada.",
+      "source_type": "github",
+      "repo": "shadps4-emu/shadPS4",
+      "api_base": null,
+      "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
+      "download_url": null,
+      "latest_version": null,
+      "executable_name": "shadPS4.exe",
+      "executable_fallbacks": [
+        "shadPS4.exe",
+        "shadps4"
+      ],
+      "rom_extensions": [
+        "pkg",
+        "bin"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
+      "screenscraper_system_id": 236,
+      "rawg_platform_id": 18,
+      "libretro_system_name": "Sony - PlayStation 4",
+      "requires_bios": false,
+      "bios_note": null
     }
   ]
 }

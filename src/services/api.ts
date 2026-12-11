@@ -6,7 +6,9 @@ import {
   type ActiveGameSession,
   type ConnectedController,
   type ControllerConfig,
+  type ControllerLiveState,
   type EmulatorStatus,
+  type GameAddonsReport,
   type GameEntry,
   type GameSaveInfo,
   type InstalledEmulatorInfo,
@@ -183,6 +185,21 @@ export const api = {
       romFilename,
     }),
 
+  getGameAddons: (
+    workspacePath: string,
+    consoleId: string,
+    gameTitle: string,
+    romFilename: string,
+    romFullPath: string
+  ) =>
+    invoke<GameAddonsReport>("get_game_addons", {
+      workspacePath,
+      consoleId,
+      gameTitle,
+      romFilename,
+      romFullPath,
+    }),
+
   detachEmbeddedGame: () => invoke<void>("detach_embedded_game"),
 
   toggleEmbeddedFullscreen: () => invoke<boolean>("toggle_embedded_fullscreen"),
@@ -224,11 +241,27 @@ export const api = {
   listConnectedControllers: () =>
     invoke<ConnectedController[]>("list_connected_controllers"),
 
+  pollControllerState: (joystickIndex?: number | null) =>
+    invoke<ControllerLiveState>("poll_controller_state", {
+      joystickIndex: joystickIndex ?? null,
+    }),
+
   getControllerConfig: (workspacePath: string) =>
     invoke<ControllerConfig>("get_controller_config", { workspacePath }),
 
   saveAndApplyControllerConfig: (workspacePath: string, config: ControllerConfig) =>
     invoke<string[]>("save_and_apply_controller_config", { workspacePath, config }),
+
+  openEmulatorGui: (
+    workspacePath: string,
+    emulatorId: string,
+    catalogUrl?: string
+  ) =>
+    invoke<void>("open_emulator_gui", {
+      workspacePath,
+      emulatorId,
+      catalogUrl: catalogUrl || null,
+    }),
 
   openPathInExplorer: (path: string) =>
     invoke<void>("open_path_in_explorer", { path }),

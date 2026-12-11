@@ -32,6 +32,14 @@ pub struct EmulatorCatalogEntry {
     #[serde(default)]
     pub requires_bios: bool,
     pub bios_note: Option<String>,
+    #[serde(default)]
+    pub tier: Option<String>,
+    #[serde(default)]
+    pub rating: Option<f32>,
+    #[serde(default)]
+    pub pros: Option<String>,
+    #[serde(default)]
+    pub cons: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +117,15 @@ pub struct EmulatorStatus {
     pub games_dir_exists: bool,
     pub saves_configured: bool,
     pub games_count: usize,
+    pub bios_dir: Option<String>,
+    pub bios_label: Option<String>,
+    pub bios_ready: bool,
+    pub bios_files_count: usize,
+    pub firmware_dir: Option<String>,
+    pub firmware_ready: bool,
+    pub firmware_files_count: usize,
+    pub mods_dir: Option<String>,
+    pub mods_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -206,6 +223,26 @@ pub struct GameSaveInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameAddonItem {
+    pub name: String,
+    pub kind: String,   // "mod" | "dlc" | "update"
+    pub status: String, // "active" | "autoload" | "bundled" | "detected"
+    pub source: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub version: Option<String>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameAddonsReport {
+    pub console_id: String,
+    pub mods_dir: Option<String>,
+    pub title_id: Option<String>,
+    pub items: Vec<GameAddonItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameSessionEvent {
     pub game_id: String,
     pub status: String, // "launching" | "embedded" | "detached" | "ended" | "fallback"
@@ -222,6 +259,24 @@ pub struct ConnectedController {
     pub display_name: String,
     pub num_buttons: u32,
     pub num_axes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ControllerLiveState {
+    pub connected: bool,
+    pub index: u32,
+    pub controller_type: String,
+    /// Normalized canonical button names currently pressed:
+    /// "south", "east", "west", "north", "l1", "r1", "l2", "r2",
+    /// "select", "start", "l3", "r3", "home", "touchpad",
+    /// "dpad_up", "dpad_down", "dpad_left", "dpad_right"
+    pub pressed: Vec<String>,
+    pub left_x: f32,  // -1.0 .. 1.0
+    pub left_y: f32,  // -1.0 .. 1.0
+    pub right_x: f32, // -1.0 .. 1.0
+    pub right_y: f32, // -1.0 .. 1.0
+    pub l2_value: f32, // 0.0 .. 1.0
+    pub r2_value: f32, // 0.0 .. 1.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

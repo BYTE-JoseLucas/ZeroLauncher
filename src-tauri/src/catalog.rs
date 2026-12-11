@@ -43,3 +43,38 @@ pub fn find_emulator_entry<'a>(
         .find(|e| e.id == emulator_id)
         .ok_or_else(|| format!("Emulador '{}' não encontrado no catálogo.", emulator_id))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_embedded_catalog_parses_and_validates_all_regexes() {
+        let catalog = load_embedded_catalog().expect("catalog.json must parse");
+        assert_eq!(catalog.emulators.len(), 20);
+        for emu in &catalog.emulators {
+            assert!(
+                matches!(emu.tier.as_deref(), Some("S") | Some("A") | Some("B")),
+                "invalid tier for {}",
+                emu.id
+            );
+            assert!(
+                emu.rating.unwrap_or(0.0) >= 7.0,
+                "missing rating for {}",
+                emu.id
+            );
+            assert!(
+                emu.pros.as_deref().map_or(false, |s| !s.is_empty()),
+                "missing pros for {}",
+                emu.id
+            );
+            assert!(
+                emu.cons.as_deref().map_or(false, |s| !s.is_empty()),
+                "missing cons for {}",
+                emu.id
+            );
+            regex::Regex::new(&emu.asset_pattern)
+                .unwrap_or_else(|e| panic!("invalid asset_pattern for {}: {}", emu.id, e));
+        }
+    }
+}

@@ -29,8 +29,8 @@
   }
 
   body {
-    background-color: #09090b;
-    color: #f4f4f5;
+    background-color: #0b0c10;
+    color: #f3f4f6;
     font-family:
       "Inter",
       "Segoe UI Variable",
@@ -38,8 +38,18 @@
       system-ui,
       -apple-system,
       sans-serif;
+    -webkit-font-smoothing: antialiased;
     user-select: none;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.row-selected {
+  background-color: #1a1d28 !important;
+  box-shadow: inset 2px 0 0 0 #6d5dfc;
 }
 
 /* Subtle custom dark scrollbar */
@@ -49,14 +59,14 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: #0b0c10;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.35);
+  background: #242838;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.5);
+  background: #353b52;
 }

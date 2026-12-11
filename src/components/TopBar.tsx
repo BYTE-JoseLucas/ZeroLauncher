@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Columns3,
   Cpu,
   Gamepad2,
   Loader2,
@@ -8,16 +9,43 @@ import {
   Settings,
   X,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { CONSOLE_ORDER, ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
+import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
+import appLogo from "@/assets/logo.png";
 import { cn } from "@/lib/utils";
 import type { ConsoleFilter } from "@/types";
+
+export type ListDensity = "comfortable" | "compact";
+
+export type OptionalColumnKey =
+  | "emulator"
+  | "genre"
+  | "playCount"
+  | "lastPlayed"
+  | "size";
+
+export type VisibleColumnsMap = Record<OptionalColumnKey, boolean>;
+
+export const OPTIONAL_COLUMNS: { key: OptionalColumnKey; label: string }[] = [
+  { key: "emulator", label: "Emulador" },
+  { key: "genre", label: "Gênero" },
+  { key: "playCount", label: "Jogado" },
+  { key: "lastPlayed", label: "Última Vez" },
+  { key: "size", label: "Tamanho" },
+];
+
+export const DEFAULT_VISIBLE_COLUMNS: VisibleColumnsMap = {
+  emulator: true,
+  genre: true,
+  playCount: true,
+  lastPlayed: true,
+  size: true,
+};
 
 interface TopBarProps {
   workspacePath: string;
   selectedConsole: ConsoleFilter;
   onSelectConsole: (consoleId: ConsoleFilter) => void;
+  visibleConsoleTabs: ConsoleFilter[];
   countsByConsole: Record<string, number>;
   searchQuery: string;
   onSearchChange: (value: string) => void;
@@ -28,13 +56,19 @@ interface TopBarProps {
   onOpenControls: () => void;
   onOpenSettings: () => void;
   installedEmulatorsCount: number;
+  totalEmulatorsCount: number;
   activeDownloadCount: number;
+  density: ListDensity;
+  onChangeDensity: (density: ListDensity) => void;
+  visibleColumns: VisibleColumnsMap;
+  onToggleColumn: (key: OptionalColumnKey) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   workspacePath,
   selectedConsole,
   onSelectConsole,
+  visibleConsoleTabs,
   countsByConsole,
   searchQuery,
   onSearchChange,
@@ -45,144 +79,261 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenControls,
   onOpenSettings,
   installedEmulatorsCount,
+  totalEmulatorsCount,
   activeDownloadCount,
+  density,
+  onChangeDensity,
+  visibleColumns,
+  onToggleColumn,
 }) => {
-  const folderName =
-    workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath;
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const columnsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!columnsOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        columnsMenuRef.current &&
+        !columnsMenuRef.current.contains(e.target as Node)
+      ) {
+        setColumnsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setColumnsOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [columnsOpen]);
 
   return (
-    <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-5 py-3">
-        {/* Left: Brand & Library Name */}
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-indigo-700 shadow-md shadow-violet-950/60">
-            <Gamepad2 className="h-5 w-5 text-white" />
-          </div>
+    <header className="sticky top-0 z-30 border-b border-[#242838] bg-[#0b0c10]/95 backdrop-blur-md">
+      <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        {/* Left: Brand */}
+        <div className="flex shrink-0 items-center gap-3">
+          <img
+            src={appLogo}
+            alt="ZeroLauncher"
+            className="h-10 w-10 rounded-xl shadow-lg shadow-[#6d5dfc]/25 ring-1 ring-white/10"
+          />
           <div className="leading-tight">
-            <div className="text-sm font-bold tracking-tight text-white">
+            <h1 className="text-sm font-bold tracking-tight text-[#f3f4f6] sm:text-base">
               ZeroLauncher
-            </div>
-            <div
-              className="max-w-[160px] truncate text-[11px] text-zinc-500"
-              title={workspacePath}
+            </h1>
+            <p
+              className="whitespace-nowrap text-[11px] font-medium text-[#8b92a8]"
+              title={`Biblioteca: ${workspacePath}`}
             >
-              {folderName}
-            </div>
+              All your emulators. One clean hub.
+            </p>
           </div>
         </div>
 
-        {/* Center: Console Filter Pills */}
+        {/* Center: Platform Filter Pills */}
         <nav
-          aria-label="Filtrar por console"
-          className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-800/80 bg-zinc-900/70 p-1"
+          aria-label="Filtros de plataforma"
+          className="order-3 w-full overflow-x-auto pb-1 xl:order-2 xl:w-auto xl:pb-0"
         >
-          {CONSOLE_ORDER.map((cid) => {
-            const meta = getConsoleMeta(cid);
-            const active = selectedConsole === cid;
-            const count = countsByConsole[cid] ?? 0;
-            return (
-              <button
-                key={cid}
-                type="button"
-                onClick={() => onSelectConsole(cid)}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150 cursor-pointer",
-                  active
-                    ? "bg-zinc-100 text-zinc-950 shadow-sm"
-                    : "text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100"
-                )}
-              >
-                <ConsoleIcon consoleId={cid} className="h-3.5 w-3.5" />
-                <span>{meta.label}</span>
-                {count > 0 && (
+          <div className="inline-flex h-[34px] min-w-max items-center gap-0.5 rounded-xl border border-[#242838] bg-[#13151d] p-0.5">
+            {(visibleConsoleTabs.length > 0 ? visibleConsoleTabs : (["all"] as ConsoleFilter[])).map((cid) => {
+              const meta = getConsoleMeta(cid);
+              const active = selectedConsole === cid;
+              const count = countsByConsole[cid] ?? 0;
+              return (
+                <button
+                  key={cid}
+                  type="button"
+                  onClick={() => onSelectConsole(cid)}
+                  className={cn(
+                    "inline-flex h-full items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-all cursor-pointer",
+                    active
+                      ? "bg-[#f3f4f6] text-[#0b0c10] shadow-sm"
+                      : "text-[#8b92a8] hover:bg-[#1a1d28] hover:text-[#f3f4f6]"
+                  )}
+                >
+                  <ConsoleIcon consoleId={cid} className="h-3.5 w-3.5" />
+                  <span>{meta.label}</span>
                   <span
                     className={cn(
-                      "rounded-full px-1.5 py-0.2 text-[10px] font-semibold",
+                      "rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums",
                       active
-                        ? "bg-zinc-950/15 text-zinc-900"
-                        : "bg-zinc-800 text-zinc-400"
+                        ? "bg-[#0b0c10]/15 text-[#0b0c10]"
+                        : "bg-[#0b0c10]/60 text-[#8b92a8]"
                     )}
                   >
-                    {count}
+                    {String(count).padStart(2, "0")}
                   </span>
-                )}
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
-        {/* Right: Search & Quick Actions */}
-        <div className="flex flex-1 items-center justify-end gap-2 sm:flex-initial">
-          <div className="relative w-48 lg:w-64">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-            <Input
+        {/* Right: Search, Actions, Density & Columns (all unified at 34px height) */}
+        <div className="order-2 flex flex-wrap items-center gap-1.5 sm:flex-nowrap xl:order-3">
+          {/* Search Input */}
+          <div className="group relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8b92a8] transition-colors group-focus-within:text-[#6d5dfc]" />
+            <input
               ref={searchInputRef}
+              type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Buscar jogo... (/)"
-              className="h-9 bg-zinc-900/90 pl-8 pr-8 text-xs"
+              placeholder="Buscar jogos... (/)"
+              autoComplete="off"
+              className="h-[34px] w-40 rounded-xl border border-[#242838] bg-[#13151d] pl-8 pr-7 text-xs text-[#f3f4f6] placeholder:text-[#8b92a8] transition-all focus:border-[#6d5dfc] focus:outline-none focus:ring-1 focus:ring-[#6d5dfc]/40 sm:w-44 lg:w-48"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => onSearchChange("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                onClick={() => {
+                  onSearchChange("");
+                  searchInputRef.current?.focus();
+                }}
+                title="Limpar busca (Esc)"
                 aria-label="Limpar busca"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#8b92a8] hover:text-[#f3f4f6] cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3 w-3" />
               </button>
             )}
           </div>
 
-          <Button
-            variant="secondary"
-            size="sm"
+          {/* Scan Games */}
+          <button
+            type="button"
             onClick={onScanGames}
             disabled={isScanning}
-            className="h-9 gap-1.5 px-3"
+            title="Escanear jogos nas pastas"
+            className="inline-flex h-[34px] items-center gap-1.5 rounded-xl border border-[#242838] bg-[#13151d] px-2.5 text-xs font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] disabled:opacity-60 cursor-pointer"
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", isScanning && "animate-spin")} />
-            <span className="hidden md:inline">
-              {isScanning ? "Escaneando..." : "Escanear Jogos"}
+            <RefreshCw
+              className={cn(
+                "h-3.5 w-3.5 text-[#8b92a8]",
+                isScanning && "animate-spin text-[#6d5dfc]"
+              )}
+            />
+            <span className="hidden sm:inline">
+              {isScanning ? "Escaneando..." : "Escanear"}
             </span>
-          </Button>
+          </button>
 
-          <Button
-            variant="secondary"
-            size="sm"
+          {/* Emulators Button */}
+          <button
+            type="button"
             onClick={onOpenEmulators}
-            className="relative h-9 gap-1.5 px-3"
+            className="inline-flex h-[34px] items-center gap-1.5 rounded-xl border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-2.5 text-xs font-semibold text-indigo-200 transition-colors hover:bg-[#6d5dfc]/25 cursor-pointer"
           >
             {activeDownloadCount > 0 ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-400" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6d5dfc]" />
             ) : (
-              <Cpu className="h-3.5 w-3.5 text-violet-400" />
+              <Cpu className="h-3.5 w-3.5 text-[#6d5dfc]" />
             )}
-            <span className="hidden sm:inline">Emuladores</span>
-            <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
-              {installedEmulatorsCount}/5
+            <span className="hidden md:inline">Emuladores</span>
+            <span className="rounded-md bg-[#6d5dfc] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
+              {installedEmulatorsCount}/{totalEmulatorsCount || 5}
             </span>
-          </Button>
+          </button>
 
-          <Button
-            variant="outline"
-            size="icon"
+          {/* Density Selector */}
+          <div
+            className="inline-flex h-[34px] items-center rounded-xl border border-[#242838] bg-[#13151d] p-0.5"
+            role="group"
+            aria-label="Densidade da lista"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeDensity("comfortable")}
+              title="Visualização Confortável"
+              className={cn(
+                "h-full rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                density === "comfortable"
+                  ? "bg-[#1a1d28] text-[#f3f4f6]"
+                  : "text-[#8b92a8] hover:text-[#f3f4f6]"
+              )}
+            >
+              Confortável
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeDensity("compact")}
+              title="Visualização Compacta"
+              className={cn(
+                "h-full rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer",
+                density === "compact"
+                  ? "bg-[#1a1d28] text-[#f3f4f6]"
+                  : "text-[#8b92a8] hover:text-[#f3f4f6]"
+              )}
+            >
+              Compacta
+            </button>
+          </div>
+
+          {/* Customize Columns Popover */}
+          <div ref={columnsMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setColumnsOpen((o) => !o)}
+              title="Personalizar colunas visíveis"
+              aria-label="Personalizar colunas visíveis"
+              aria-expanded={columnsOpen}
+              className={cn(
+                "inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-[#242838] bg-[#13151d] text-[#8b92a8] transition-colors hover:bg-[#1a1d28] hover:text-[#f3f4f6] cursor-pointer",
+                columnsOpen && "border-[#6d5dfc]/60 text-[#f3f4f6]"
+              )}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+            </button>
+
+            {columnsOpen && (
+              <div className="absolute right-0 z-40 mt-2 w-56 rounded-xl border border-[#242838] bg-[#13151d] p-3 shadow-2xl shadow-black/60">
+                <div className="mb-2 border-b border-[#242838] pb-2 text-xs font-semibold text-[#f3f4f6]">
+                  Colunas visíveis
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {OPTIONAL_COLUMNS.map((col) => (
+                    <label
+                      key={col.key}
+                      className="flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[#1a1d28]"
+                    >
+                      <span className="text-[#f3f4f6]">{col.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={visibleColumns[col.key]}
+                        onChange={() => onToggleColumn(col.key)}
+                        className="h-4 w-4 cursor-pointer rounded border-[#242838] bg-[#0b0c10] accent-[#6d5dfc]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Controls & Settings */}
+          <button
+            type="button"
             onClick={onOpenControls}
             title="Controles (PS5, PS4, Xbox, Switch, Teclado)"
             aria-label="Controles"
+            className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-[#242838] bg-[#13151d] text-[#6d5dfc] transition-colors hover:bg-[#1a1d28] hover:text-indigo-300 cursor-pointer"
           >
-            <Gamepad2 className="h-4 w-4 text-violet-400" />
-          </Button>
+            <Gamepad2 className="h-3.5 w-3.5" />
+          </button>
 
-          <Button
-            variant="outline"
-            size="icon"
+          <button
+            type="button"
             onClick={onOpenSettings}
             title="Configurações"
             aria-label="Configurações"
+            className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-[#242838] bg-[#13151d] text-[#8b92a8] transition-colors hover:bg-[#1a1d28] hover:text-[#f3f4f6] cursor-pointer"
           >
-            <Settings className="h-4 w-4" />
-          </Button>
+            <Settings className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </header>

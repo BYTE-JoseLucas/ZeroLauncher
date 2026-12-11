@@ -1,4 +1,6 @@
-use crate::models::{ConnectedController, ControllerConfig, KeyboardBindings};
+use crate::models::{
+    ConnectedController, ControllerConfig, ControllerLiveState, KeyboardBindings,
+};
 use crate::workspace::{emulators_dir, metadata_dir};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -125,6 +127,210 @@ pub fn detect_connected_controllers() -> Vec<ConnectedController> {
 #[cfg(not(windows))]
 pub fn detect_connected_controllers() -> Vec<ConnectedController> {
     Vec::new()
+}
+
+fn normalize_axis_u16(val: u32) -> f32 {
+    let centered = (val.min(65535) as f32 / 32767.5) - 1.0;
+    if centered.abs() < 0.08 {
+        0.0
+    } else {
+        centered.clamp(-1.0, 1.0)
+    }
+}
+
+fn normalize_trigger_u16(val: u32) -> f32 {
+    let norm = val.min(65535) as f32 / 65535.0;
+    if norm < 0.05 { 0.0 } else { norm.clamp(0.0, 1.0) }
+}
+
+pub fn decode_winmm_buttons(controller_type: &str, buttons_mask: u32, pov: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    let has = |bit: u32| (buttons_mask & (1u32 << bit)) != 0;
+
+    // Decode POV hat (hundredths of a degree; >= 65500 means centered)
+    if pov < 36000 {
+        if pov <= 4500 || pov >= 31500 {
+            out.push("dpad_up".to_string());
+        }
+        if (4500..=13500).contains(&pov) {
+            out.push("dpad_right".to_string());
+        }
+        if (13500..=22500).contains(&pov) {
+            out.push("dpad_down".to_string());
+        }
+        if (22500..=31500).contains(&pov) {
+            out.push("dpad_left".to_string());
+        }
+    }
+
+    match controller_type {
+        "ps5" | "ps4" => {
+            if has(0) { out.push("west".to_string()); }     // Square
+            if has(1) { out.push("south".to_string()); }    // Cross
+            if has(2) { out.push("east".to_string()); }     // Circle
+            if has(3) { out.push("north".to_string()); }    // Triangle
+            if has(4) { out.push("l1".to_string()); }
+            if has(5) { out.push("r1".to_string()); }
+            if has(6) { out.push("l2".to_string()); }
+            if has(7) { out.push("r2".to_string()); }
+            if has(8) { out.push("select".to_string()); }   // Share / Create
+            if has(9) { out.push("start".to_string()); }    // Options
+            if has(10) { out.push("l3".to_string()); }
+            if has(11) { out.push("r3".to_string()); }
+            if has(12) { out.push("home".to_string()); }    // PS
+            if has(13) { out.push("touchpad".to_string()); }
+        }
+        "switch" => {
+            if has(0) { out.push("south".to_string()); }    // B
+            if has(1) { out.push("east".to_string()); }     // A
+            if has(2) { out.push("west".to_string()); }     // Y
+            if has(3) { out.push("north".to_string()); }    // X
+            if has(4) { out.push("l1".to_string()); }       // L
+            if has(5) { out.push("r1".to_string()); }       // R
+            if has(6) { out.push("l2".to_string()); }       // ZL
+            if has(7) { out.push("r2".to_string()); }       // ZR
+            if has(8) { out.push("select".to_string()); }   // Minus
+            if has(9) { out.push("start".to_string()); }    // Plus
+            if has(10) { out.push("l3".to_string()); }
+            if has(11) { out.push("r3".to_string()); }
+            if has(12) { out.push("home".to_string()); }
+            if has(13) { out.push("touchpad".to_string()); } // Capture
+        }
+        _ => {
+            // Xbox / XInput / generic standard layout
+            if has(0) { out.push("south".to_string()); }    // A
+            if has(1) { out.push("east".to_string()); }     // B
+            if has(2) { out.push("west".to_string()); }     // X
+            if has(3) { out.push("north".to_string()); }    // Y
+            if has(4) { out.push("l1".to_string()); }       // LB
+            if has(5) { out.push("r1".to_string()); }       // RB
+            if has(6) { out.push("select".to_string()); }   // View / Back
+            if has(7) { out.push("start".to_string()); }    // Menu / Start
+            if has(8) { out.push("l3".to_string()); }
+            if has(9) { out.push("r3".to_string()); }
+            if has(10) { out.push("home".to_string()); }
+        }
+    }
+
+    out
+}
+
+#[cfg(windows)]
+pub fn poll_controller_live_state(preferred_index: Option<u32>) -> ControllerLiveState {
+    use std::mem::size_of;
+    use windows_sys::Win32::Media::Multimedia::{
+        joyGetDevCapsW, joyGetNumDevs, joyGetPosEx, JOYCAPSW, JOYINFOEX,
+    };
+    const JOY_RETURNALL: u32 = 0x0000_00FF;
+
+    let max_devs = unsafe { joyGetNumDevs() }.min(16);
+    let candidate_indices: Vec<u32> = if let Some(idx) = preferred_index {
+        let mut v = vec![idx];
+        for i in 0..max_devs {
+            if i != idx {
+                v.push(i);
+            }
+        }
+        v
+    } else {
+        (0..max_devs).collect()
+    };
+
+    for idx in candidate_indices {
+        unsafe {
+            let mut info: JOYINFOEX = std::mem::zeroed();
+            info.dwSize = size_of::<JOYINFOEX>() as u32;
+            info.dwFlags = JOY_RETURNALL;
+            if joyGetPosEx(idx, &mut info) != 0 {
+                continue;
+            }
+
+            let mut caps: JOYCAPSW = std::mem::zeroed();
+            let caps_ok =
+                joyGetDevCapsW(idx as usize, &mut caps, size_of::<JOYCAPSW>() as u32) == 0;
+            let vid = if caps_ok { caps.wMid } else { 0 };
+            let pid = if caps_ok { caps.wPid } else { 0 };
+            let raw_name = if caps_ok {
+                let pname = caps.szPname;
+                let end = pname.iter().position(|&c| c == 0).unwrap_or(pname.len());
+                String::from_utf16_lossy(&pname[..end])
+            } else {
+                String::new()
+            };
+
+            let (ctype, _) = classify_controller(vid, pid, &raw_name);
+            let mut pressed = decode_winmm_buttons(ctype, info.dwButtons, info.dwPOV);
+
+            let left_x = normalize_axis_u16(info.dwXpos);
+            let left_y = normalize_axis_u16(info.dwYpos);
+
+            let (right_x, right_y, l2_value, r2_value) = match ctype {
+                "ps5" | "ps4" => {
+                    let rx = normalize_axis_u16(info.dwZpos);
+                    let ry = normalize_axis_u16(info.dwRpos);
+                    let l2 = if pressed.iter().any(|b| b == "l2") {
+                        normalize_trigger_u16(info.dwUpos).max(0.35)
+                    } else {
+                        normalize_trigger_u16(info.dwUpos)
+                    };
+                    let r2 = if pressed.iter().any(|b| b == "r2") {
+                        normalize_trigger_u16(info.dwVpos).max(0.35)
+                    } else {
+                        normalize_trigger_u16(info.dwVpos)
+                    };
+                    if l2 > 0.15 && !pressed.iter().any(|b| b == "l2") {
+                        pressed.push("l2".to_string());
+                    }
+                    if r2 > 0.15 && !pressed.iter().any(|b| b == "r2") {
+                        pressed.push("r2".to_string());
+                    }
+                    (rx, ry, l2, r2)
+                }
+                "xbox" => {
+                    let rx = normalize_axis_u16(info.dwUpos);
+                    let ry = normalize_axis_u16(info.dwRpos);
+                    // On WinMM XInput, Z axis combines LT (>32768) and RT (<32768)
+                    let z_norm = normalize_axis_u16(info.dwZpos);
+                    let l2 = if z_norm > 0.12 { z_norm } else { 0.0 };
+                    let r2 = if z_norm < -0.12 { -z_norm } else { 0.0 };
+                    if l2 > 0.15 && !pressed.iter().any(|b| b == "l2") {
+                        pressed.push("l2".to_string());
+                    }
+                    if r2 > 0.15 && !pressed.iter().any(|b| b == "r2") {
+                        pressed.push("r2".to_string());
+                    }
+                    (rx, ry, l2, r2)
+                }
+                _ => {
+                    let rx = normalize_axis_u16(info.dwZpos);
+                    let ry = normalize_axis_u16(info.dwRpos);
+                    let l2 = if pressed.iter().any(|b| b == "l2") { 1.0 } else { 0.0 };
+                    let r2 = if pressed.iter().any(|b| b == "r2") { 1.0 } else { 0.0 };
+                    (rx, ry, l2, r2)
+                }
+            };
+
+            return ControllerLiveState {
+                connected: true,
+                index: idx,
+                controller_type: ctype.to_string(),
+                pressed,
+                left_x,
+                left_y,
+                right_x,
+                right_y,
+                l2_value,
+                r2_value,
+            };
+        }
+    }
+
+    ControllerLiveState::default()
+}
+
+#[cfg(not(windows))]
+pub fn poll_controller_live_state(_preferred_index: Option<u32>) -> ControllerLiveState {
+    ControllerLiveState::default()
 }
 
 /// Line-preserving INI updater: updates or inserts key/value pairs inside `[section]`
@@ -355,13 +561,24 @@ pub fn apply_controls_for_emulator(
             ctrl_entries.push(("Input:BackgroundKeyHotkeys", "ON".to_string()));
             content = upsert_ini_entries(&content, "Controls\\Win", &ctrl_entries);
 
-            // Prevent Snes9x's default F11 Load/Save dialog hotkey from conflicting with ZeroLauncher Fullscreen
+            // Prevent Snes9x's default F11 Load/Save dialog hotkey from conflicting with ZeroLauncher Fullscreen,
+            // and disable the on-screen button overlay (`DisplayInput` / `,` hotkey)
+            content = upsert_ini_entries(
+                &content,
+                "Display",
+                &[
+                    ("DisplayInput", "FALSE".to_string()),
+                    ("DisplayFrameCount", "FALSE".to_string()),
+                ],
+            );
             content = upsert_ini_entries(
                 &content,
                 "Controls\\Win\\Hotkeys",
                 &[
                     ("Key:DialogSave", "Unassigned".to_string()),
                     ("Key:DialogLoad", "Unassigned".to_string()),
+                    ("Key:ShowPressed", "Unassigned".to_string()),
+                    ("Key:FrameCount", "Unassigned".to_string()),
                 ],
             );
 
