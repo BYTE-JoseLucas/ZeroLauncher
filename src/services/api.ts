@@ -4,8 +4,11 @@ import { load } from "@tauri-apps/plugin-store";
 import {
   DEFAULT_METADATA_SETTINGS,
   type ActiveGameSession,
+  type ConnectedController,
+  type ControllerConfig,
   type EmulatorStatus,
   type GameEntry,
+  type GameSaveInfo,
   type InstalledEmulatorInfo,
   type MetadataSettings,
   type ReleaseCheckResult,
@@ -162,6 +165,24 @@ export const api = {
 
   stopEmbeddedGame: () => invoke<void>("stop_embedded_game"),
 
+  saveEmbeddedGame: () => invoke<GameSaveInfo>("save_embedded_game"),
+
+  loadEmbeddedGame: () => invoke<string>("load_embedded_game"),
+
+  saveAndStopEmbeddedGame: () =>
+    invoke<GameSaveInfo>("save_and_stop_embedded_game"),
+
+  getGameSaveInfo: (
+    workspacePath: string,
+    consoleId: string,
+    romFilename: string
+  ) =>
+    invoke<GameSaveInfo>("get_game_save_info", {
+      workspacePath,
+      consoleId,
+      romFilename,
+    }),
+
   detachEmbeddedGame: () => invoke<void>("detach_embedded_game"),
 
   toggleEmbeddedFullscreen: () => invoke<boolean>("toggle_embedded_fullscreen"),
@@ -199,6 +220,15 @@ export const api = {
       gameId,
       sourceImagePath,
     }),
+
+  listConnectedControllers: () =>
+    invoke<ConnectedController[]>("list_connected_controllers"),
+
+  getControllerConfig: (workspacePath: string) =>
+    invoke<ControllerConfig>("get_controller_config", { workspacePath }),
+
+  saveAndApplyControllerConfig: (workspacePath: string, config: ControllerConfig) =>
+    invoke<string[]>("save_and_apply_controller_config", { workspacePath, config }),
 
   openPathInExplorer: (path: string) =>
     invoke<void>("open_path_in_explorer", { path }),

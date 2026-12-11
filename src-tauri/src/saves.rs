@@ -1,7 +1,322 @@
-use crate::workspace::{console_games_dir, console_saves_dir};
+use crate::models::GameSaveInfo;
+use crate::workspace::{console_games_dir, console_saves_dir, emulators_dir};
+use chrono::Utc;
 use ini::Ini;
+use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct GameSaveMetadata {
+    game_id: String,
+    game_title: String,
+    console_id: String,
+    rom_stem: String,
+    saved_at: String,
+    files: Vec<String>,
+}
+
+pub fn sanitize_folder_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        "game".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Returns the dedicated portable save folder for a specific game:
+/// `<workspace>/<console>/saves/<rom_stem>/`
+pub fn game_portable_save_dir(workspace: &Path, console_id: &str, rom_filename: &str) -> PathBuf {
+    let stem = Path::new(rom_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(rom_filename);
+    console_saves_dir(workspace, console_id).join(sanitize_folder_name(stem))
+}
+
+fn emulator_save_search_dirs(workspace: &Path, console_id: &str) -> Vec<PathBuf> {
+    let saves_root = console_saves_dir(workspace, console_id);
+    let emu_dir = emulators_dir(workspace).join(console_id);
+    match console_id {
+        "snes" => vec![saves_root, emu_dir.join("Saves")],
+        "ps1" => vec![
+            saves_root.join("savestates"),
+            saves_root.join("memcards"),
+            emu_dir.join("savestates"),
+            emu_dir.join("memcards"),
+        ],
+        "ps2" => vec![
+            saves_root.join("sstates"),
+            saves_root.join("memcards"),
+            emu_dir.join("sstates"),
+            emu_dir.join("memcards"),
+        ],
+        "gamecube" => vec![
+            saves_root.join("StateSaves"),
+            saves_root.join("GC"),
+            emu_dir.join("User").join("StateSaves"),
+            emu_dir.join("User").join("GC"),
+        ],
+        "switch" => vec![
+            saves_root.join("user_save"),
+            emu_dir.join("portable").join("bis").join("user").join("save"),
+        ],
+        _ => vec![saves_root],
+    }
+}
+
+fn is_savestate_file(name_lower: &str) -> bool {
+    name_lower.ends_with(".000")
+        || name_lower.ends_with(".001")
+        || name_lower.ends_with(".sav")
+        || name_lower.ends_with(".p2s")
+        || name_lower.ends_with(".s01")
+        || name_lower.ends_with(".s02")
+        || name_lower.ends_with(".state")
+}
+
+/// Snapshots the active emulator's save & savestate files for `rom_filename`
+/// into `<workspace>/<console>/saves/<rom_stem>/` so they stay neatly grouped
+/// and portable across PCs.
+pub fn snapshot_game_saves(
+    workspace: &Path,
+    console_id: &str,
+    game_id: &str,
+    game_title: &str,
+    rom_filename: &str,
+) -> Result<GameSaveInfo, String> {
+    let stem = Path::new(rom_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(rom_filename);
+    let stem_lower = stem.to_lowercase();
+
+    let dest_dir = game_portable_save_dir(workspace, console_id, rom_filename);
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Erro ao criar pasta de save do jogo: {}", e))?;
+
+    let mut copied_files: Vec<String> = Vec::new();
+    let mut has_savestate = false;
+
+    for dir in emulator_save_search_dirs(workspace, console_id) {
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let fname_lower = fname.to_lowercase();
+
+            // Match files belonging to this ROM (e.g. `<rom_stem>.srm`, `<rom_stem>.000`, etc.)
+            // or very recently modified savestates in PS1/PS2/GameCube savestate folders.
+            let matches_rom = fname_lower.starts_with(&stem_lower);
+            let is_recent_state = !matches_rom
+                && matches!(console_id, "ps1" | "ps2" | "gamecube")
+                && is_savestate_file(&fname_lower)
+                && fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .map_or(false, |age| age.as_secs() <= 15);
+
+            if !matches_rom && !is_recent_state {
+                continue;
+            }
+
+            let dst = dest_dir.join(fname);
+            let should_copy = match (
+                fs::metadata(&path).and_then(|m| m.modified()).ok(),
+                fs::metadata(&dst).and_then(|m| m.modified()).ok(),
+            ) {
+                (Some(src_t), Some(dst_t)) => src_t >= dst_t,
+                _ => true,
+            };
+
+            if should_copy {
+                let _ = fs::copy(&path, &dst);
+            }
+            if is_savestate_file(&fname_lower) {
+                has_savestate = true;
+            }
+            if !copied_files.iter().any(|f| f.eq_ignore_ascii_case(fname)) {
+                copied_files.push(fname.to_string());
+            }
+        }
+    }
+
+    let saved_at = Utc::now().to_rfc3339();
+    let meta = GameSaveMetadata {
+        game_id: game_id.to_string(),
+        game_title: game_title.to_string(),
+        console_id: console_id.to_string(),
+        rom_stem: stem.to_string(),
+        saved_at: saved_at.clone(),
+        files: copied_files.clone(),
+    };
+    if let Ok(serialized) = serde_json::to_string_pretty(&meta) {
+        let _ = fs::write(dest_dir.join("save-info.json"), serialized);
+    }
+
+    Ok(GameSaveInfo {
+        has_save: !copied_files.is_empty(),
+        has_savestate,
+        save_dir: dest_dir.to_string_lossy().to_string(),
+        saved_at: Some(saved_at),
+        files_count: copied_files.len(),
+    })
+}
+
+/// Restores portable save files from `<workspace>/<console>/saves/<rom_stem>/`
+/// back into the active emulator save directory before launching or loading state
+/// (ensuring seamless cross-PC portability even when moved via cloud/USB).
+pub fn restore_game_saves_to_emulator(
+    workspace: &Path,
+    console_id: &str,
+    rom_filename: &str,
+) -> Result<usize, String> {
+    let src_dir = game_portable_save_dir(workspace, console_id, rom_filename);
+    if !src_dir.is_dir() {
+        return Ok(0);
+    }
+
+    let saves_root = console_saves_dir(workspace, console_id);
+    let target_state_dir = match console_id {
+        "snes" => saves_root.clone(),
+        "ps1" => saves_root.join("savestates"),
+        "ps2" => saves_root.join("sstates"),
+        "gamecube" => saves_root.join("StateSaves"),
+        _ => saves_root.clone(),
+    };
+    let _ = fs::create_dir_all(&target_state_dir);
+
+    let mut restored = 0usize;
+    let Ok(entries) = fs::read_dir(&src_dir) else {
+        return Ok(0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if fname.eq_ignore_ascii_case("save-info.json") {
+            continue;
+        }
+        let dst = target_state_dir.join(fname);
+        let should_copy = match (
+            fs::metadata(&path).and_then(|m| m.modified()).ok(),
+            fs::metadata(&dst).and_then(|m| m.modified()).ok(),
+        ) {
+            (Some(src_t), Some(dst_t)) => src_t > dst_t,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if should_copy && fs::copy(&path, &dst).is_ok() {
+            restored += 1;
+        }
+    }
+
+    Ok(restored)
+}
+
+/// Inspects whether a game currently has portable saves or save states stored in the library.
+pub fn get_game_save_info(
+    workspace: &Path,
+    console_id: &str,
+    rom_filename: &str,
+) -> GameSaveInfo {
+    let stem = Path::new(rom_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(rom_filename);
+    let stem_lower = stem.to_lowercase();
+    let per_game_dir = game_portable_save_dir(workspace, console_id, rom_filename);
+
+    let mut saved_at: Option<String> = None;
+    let mut files_count = 0usize;
+    let mut has_savestate = false;
+
+    if per_game_dir.is_dir() {
+        if let Ok(raw) = fs::read_to_string(per_game_dir.join("save-info.json")) {
+            if let Ok(meta) = serde_json::from_str::<GameSaveMetadata>(&raw) {
+                saved_at = Some(meta.saved_at);
+            }
+        }
+        if let Ok(entries) = fs::read_dir(&per_game_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if fname.eq_ignore_ascii_case("save-info.json") {
+                    continue;
+                }
+                files_count += 1;
+                if is_savestate_file(&fname.to_lowercase()) {
+                    has_savestate = true;
+                }
+            }
+        }
+    }
+
+    // Also detect direct battery/savestate files in `<console>/saves/`
+    if files_count == 0 {
+        let saves_root = console_saves_dir(workspace, console_id);
+        if let Ok(entries) = fs::read_dir(&saves_root) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                let lower = fname.to_lowercase();
+                if lower.starts_with(&stem_lower) {
+                    files_count += 1;
+                    if is_savestate_file(&lower) {
+                        has_savestate = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let display_dir = if per_game_dir.is_dir() {
+        per_game_dir
+    } else {
+        console_saves_dir(workspace, console_id)
+    };
+
+    GameSaveInfo {
+        has_save: files_count > 0,
+        has_savestate,
+        save_dir: display_dir.to_string_lossy().to_string(),
+        saved_at,
+        files_count,
+    }
+}
 
 /// Copies non-conflicting files from `src_dir` into `dst_dir` so existing saves
 /// are never lost before replacing `src_dir` with a directory junction.
@@ -132,13 +447,20 @@ pub fn configure_emulator_saves(
     match console_id {
         "snes" => {
             let conf_path = emu_dir.join("snes9x.conf");
-            let mut conf = Ini::load_from_file(&conf_path).unwrap_or_else(|_| Ini::new());
-            conf.with_section(Some("Settings\\Win\\Files"))
-                .set("Dir:Roms", &games_str)
-                .set("Dir:SRAM", &saves_str)
-                .set("Dir:Snapshots", &saves_str)
-                .set("Dir:Cheats", &saves_str);
-            conf.write_to_file(&conf_path)
+            let existing = fs::read_to_string(&conf_path).unwrap_or_default();
+            let updated = crate::controls::upsert_ini_entries(
+                &existing,
+                "Settings\\Win\\Files",
+                &[
+                    ("Dir:Roms", games_str.clone()),
+                    ("Dir:SRAM", saves_str.clone()),
+                    ("Dir:Savestates", saves_str.clone()),
+                    ("Dir:Snapshots", saves_str.clone()),
+                    ("Dir:Cheats", saves_str.clone()),
+                    ("Dir:Lock", "TRUE".to_string()),
+                ],
+            );
+            fs::write(&conf_path, updated)
                 .map_err(|e| format!("Erro ao configurar snes9x.conf: {}", e))?;
 
             ensure_directory_junction(&emu_dir.join("Saves"), &saves_dir)?;

@@ -1,5 +1,7 @@
-use crate::models::{ActiveGameSession, GameSessionEvent};
+use crate::models::{ActiveGameSession, GameSaveInfo, GameSessionEvent};
+use crate::saves;
 use chrono::Utc;
+use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,6 +11,8 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Debug, Clone)]
 struct EmbeddedWindowRecord {
     session: ActiveGameSession,
+    workspace: PathBuf,
+    rom_filename: String,
     pid: u32,
     main_hwnd: isize,
     emu_hwnd: isize,
@@ -72,6 +76,159 @@ impl EmbedManager {
             }
         }
         Ok(())
+    }
+
+    /// Triggers an immediate emulator Save State (when supported) and snapshots the game's
+    /// save files into `<workspace>/<console>/saves/<rom_stem>/`.
+    pub fn save_active_game(&self) -> Result<GameSaveInfo, String> {
+        #[cfg(windows)]
+        {
+            let (emu_hwnd, workspace, console_id, game_id, game_title, rom_filename) = {
+                let guard = self
+                    .active
+                    .lock()
+                    .map_err(|_| "Estado interno bloqueado.".to_string())?;
+                let Some(ref rec) = *guard else {
+                    return Err("Nenhum jogo embutido em execução.".to_string());
+                };
+                (
+                    rec.emu_hwnd,
+                    rec.workspace.clone(),
+                    rec.session.console_id.clone(),
+                    rec.session.game_id.clone(),
+                    rec.session.game_title.clone(),
+                    rec.rom_filename.clone(),
+                )
+            };
+
+            if emu_hwnd != 0 {
+                win32::trigger_save_state_hotkey(emu_hwnd, &console_id);
+                std::thread::sleep(Duration::from_millis(450));
+            }
+
+            let info = saves::snapshot_game_saves(
+                &workspace,
+                &console_id,
+                &game_id,
+                &game_title,
+                &rom_filename,
+            )?;
+
+            if emu_hwnd != 0 {
+                win32::focus_window(emu_hwnd);
+            }
+
+            Ok(info)
+        }
+        #[cfg(not(windows))]
+        {
+            Err("Recurso disponível apenas no Windows.".to_string())
+        }
+    }
+
+    /// Restores any portable save files from `<workspace>/<console>/saves/<rom_stem>/`
+    /// and triggers the emulator's Load State hotkey so the player resumes immediately.
+    pub fn load_active_game(&self) -> Result<String, String> {
+        #[cfg(windows)]
+        {
+            let (emu_hwnd, workspace, console_id, rom_filename) = {
+                let guard = self
+                    .active
+                    .lock()
+                    .map_err(|_| "Estado interno bloqueado.".to_string())?;
+                let Some(ref rec) = *guard else {
+                    return Err("Nenhum jogo embutido em execução.".to_string());
+                };
+                (
+                    rec.emu_hwnd,
+                    rec.workspace.clone(),
+                    rec.session.console_id.clone(),
+                    rec.rom_filename.clone(),
+                )
+            };
+
+            let _ = saves::restore_game_saves_to_emulator(&workspace, &console_id, &rom_filename);
+            if emu_hwnd != 0 {
+                if !win32::trigger_load_state_hotkey(emu_hwnd, &console_id) {
+                    return Ok("Este console usa o menu de save interno do próprio jogo.".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(120));
+                win32::focus_window(emu_hwnd);
+            }
+
+            Ok("Save carregado com sucesso!".to_string())
+        }
+        #[cfg(not(windows))]
+        {
+            Err("Recurso disponível apenas no Windows.".to_string())
+        }
+    }
+
+    /// Triggers Save State, gracefully closes the emulator so battery SRAM flushes too,
+    /// and snapshots all save files into the game's portable save folder before returning.
+    pub fn save_and_stop_active(&self, app: &AppHandle) -> Result<GameSaveInfo, String> {
+        #[cfg(windows)]
+        {
+            let record = {
+                let mut guard = self
+                    .active
+                    .lock()
+                    .map_err(|_| "Estado interno bloqueado.".to_string())?;
+                if let Some(ref mut rec) = *guard {
+                    rec.stop_requested.store(true, Ordering::SeqCst);
+                }
+                guard.take()
+            };
+
+            let Some(rec) = record else {
+                return Err("Nenhum jogo embutido em execução.".to_string());
+            };
+
+            // 1. Trigger instant Save State before closing
+            if rec.emu_hwnd != 0 {
+                win32::trigger_save_state_hotkey(rec.emu_hwnd, &rec.session.console_id);
+                std::thread::sleep(Duration::from_millis(450));
+            }
+
+            // 2. Exit fullscreen on ZeroLauncher if active
+            if rec.fullscreen {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.set_fullscreen(false);
+                }
+            }
+
+            // 3. Gracefully close via WM_CLOSE and wait for emulator to flush SRAM / memory cards
+            if rec.emu_hwnd != 0 {
+                win32::request_close_window(rec.emu_hwnd);
+            }
+            win32::wait_or_terminate_pid(rec.pid, Duration::from_millis(2200));
+
+            // 4. Snapshot final savestate + SRAM files into `<console>/saves/<rom_stem>/`
+            let info = saves::snapshot_game_saves(
+                &rec.workspace,
+                &rec.session.console_id,
+                &rec.session.game_id,
+                &rec.session.game_title,
+                &rec.rom_filename,
+            )?;
+
+            let _ = app.emit(
+                "game-session-event",
+                GameSessionEvent {
+                    game_id: rec.session.game_id,
+                    status: "ended".to_string(),
+                    fullscreen: false,
+                    message: Some("Progresso salvo na pasta do jogo!".to_string()),
+                },
+            );
+
+            Ok(info)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = app;
+            Err("Recurso disponível apenas no Windows.".to_string())
+        }
     }
 
     pub fn toggle_fullscreen(&self, app: &AppHandle) -> Result<bool, String> {
@@ -264,6 +421,8 @@ impl EmbedManager {
         &self,
         app: &AppHandle,
         mut child: Child,
+        workspace: PathBuf,
+        rom_filename: String,
         game_id: String,
         game_title: String,
         console_id: String,
@@ -302,6 +461,8 @@ impl EmbedManager {
                     .map_err(|_| "Estado interno bloqueado.".to_string())?;
                 *guard = Some(EmbeddedWindowRecord {
                     session: session.clone(),
+                    workspace,
+                    rom_filename,
                     pid,
                     main_hwnd,
                     emu_hwnd: 0,
@@ -420,8 +581,8 @@ impl EmbedManager {
                     },
                 );
 
-                // Phase 3: Monitor size changes, F11 fullscreen hotkey, and process exit
-                let mut last_rect = (0i32, 0i32, 0i32, 0i32);
+                // Phase 3: Monitor window move/resize/minimize, F11 fullscreen hotkey, and process exit
+                let mut last_bounds = (0i32, 0i32, 0i32, 0i32, false);
                 let mut last_fs = false;
                 let mut f11_was_down = false;
 
@@ -458,7 +619,10 @@ impl EmbedManager {
 
                     // F11 hotkey works even while the embedded emulator owns keyboard focus
                     let f11_down = win32::is_f11_pressed();
-                    if f11_down && !f11_was_down && win32::is_app_or_child_foreground(main_hwnd, found_hwnd) {
+                    if f11_down
+                        && !f11_was_down
+                        && win32::is_app_or_child_foreground(main_hwnd, found_hwnd)
+                    {
                         if let Some(mgr) = app_handle.try_state::<EmbedManager>() {
                             let _ = mgr.toggle_fullscreen(&app_handle);
                         }
@@ -474,19 +638,20 @@ impl EmbedManager {
                         break;
                     }
 
-                    let client_rect = win32::get_client_rect_tuple(main_hwnd);
-                    if client_rect != last_rect || cur_fs != last_fs {
+                    let viewport_bounds =
+                        win32::get_viewport_screen_state(main_hwnd, top_bar_css_px, cur_fs);
+                    if viewport_bounds != last_bounds || cur_fs != last_fs {
                         win32::position_embedded_window(
                             main_hwnd,
                             found_hwnd,
                             top_bar_css_px,
                             cur_fs,
                         );
-                        last_rect = client_rect;
+                        last_bounds = viewport_bounds;
                         last_fs = cur_fs;
                     }
 
-                    std::thread::sleep(Duration::from_millis(50));
+                    std::thread::sleep(Duration::from_millis(16));
                 }
             });
 
@@ -504,24 +669,27 @@ impl EmbedManager {
 #[cfg(windows)]
 mod win32 {
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::System::Threading::{
         AttachThreadInput, GetCurrentThreadId, OpenProcess, TerminateProcess, WaitForSingleObject,
         PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SetFocus, VK_F11,
+        GetAsyncKeyState, MapVirtualKeyW, SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD,
+        KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VK_F1, VK_F11, VK_F5, VK_F7, VK_LSHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, DrawMenuBar, EnumWindows, GetClientRect,
-        GetForegroundWindow, GetMenu, GetWindow, GetWindowLongPtrW, GetWindowRect,
-        GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW, SetMenu, SetParent,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_RESTORE, WM_CLOSE, WS_CAPTION,
-        WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE,
-        WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-        WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+        BringWindowToTop, DrawMenuBar, EnumWindows, GetClientRect, GetForegroundWindow, GetMenu,
+        GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
+        IsWindowVisible, PostMessageW, SetForegroundWindow, SetMenu, SetWindowLongPtrW,
+        SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
+        SW_SHOW, SW_SHOWNOACTIVATE, WM_CLOSE, WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME,
+        WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
+        WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+        WS_THICKFRAME, WS_VISIBLE,
     };
 
     pub struct SavedWindowState {
@@ -595,19 +763,40 @@ mod win32 {
         unsafe { IsWindow(hwnd) != 0 }
     }
 
-    pub fn get_client_rect_tuple(hwnd: isize) -> (i32, i32, i32, i32) {
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
+    pub fn get_viewport_screen_state(
+        main_hwnd: isize,
+        top_bar_css_px: f64,
+        fullscreen: bool,
+    ) -> (i32, i32, i32, i32, bool) {
         unsafe {
-            GetClientRect(hwnd, &mut rect);
+            let iconic = IsIconic(main_hwnd) != 0;
+            let mut client = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetClientRect(main_hwnd, &mut client) == 0 {
+                return (0, 0, 0, 0, iconic);
+            }
+            let dpi = GetDpiForWindow(main_hwnd);
+            let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
+            let top_px = if fullscreen {
+                0
+            } else {
+                (top_bar_css_px * scale).round() as i32
+            };
+            let mut pt = POINT { x: 0, y: top_px };
+            ClientToScreen(main_hwnd, &mut pt);
+            let w = (client.right - client.left).max(1);
+            let h = (client.bottom - client.top - top_px).max(1);
+            (pt.x, pt.y, w, h, iconic)
         }
-        (rect.left, rect.top, rect.right, rect.bottom)
     }
 
+    /// Converts the emulator window into a borderless owned overlay (`GWLP_HWNDPARENT = main_hwnd`)
+    /// rather than cross-process `SetParent`. This keeps D3D/Vulkan/OpenGL swapchains working cleanly
+    /// and renders strictly ABOVE WebView2 DirectComposition while sharing Z-order and taskbar state.
     pub fn attach_window(main_hwnd: isize, emu_hwnd: isize, top_bar_css_px: f64) -> SavedWindowState {
         unsafe {
             let mut rect = RECT {
@@ -622,36 +811,47 @@ mod win32 {
             let orig_ex_style = GetWindowLongPtrW(emu_hwnd, GWL_EXSTYLE);
             let orig_menu = GetMenu(emu_hwnd);
 
-            // Ensure parent clips children so WebView2 doesn't paint over the embedded emulator
-            let parent_style = GetWindowLongPtrW(main_hwnd, GWL_STYLE);
-            SetWindowLongPtrW(main_hwnd, GWL_STYLE, parent_style | (WS_CLIPCHILDREN as isize));
-
-            // Remove top-level window chrome and turn into borderless child viewport
             let remove_mask = (WS_CAPTION
                 | WS_THICKFRAME
                 | WS_MINIMIZEBOX
                 | WS_MAXIMIZEBOX
                 | WS_SYSMENU
-                | WS_POPUP) as isize;
-            let new_style =
-                (orig_style & !remove_mask) | ((WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS) as isize);
+                | WS_CHILD
+                | WS_BORDER
+                | WS_DLGFRAME) as isize;
+            let new_style = (orig_style & !remove_mask) | ((WS_POPUP | WS_VISIBLE) as isize);
 
             let remove_ex_mask = (WS_EX_DLGMODALFRAME
                 | WS_EX_CLIENTEDGE
                 | WS_EX_STATICEDGE
                 | WS_EX_WINDOWEDGE
                 | WS_EX_APPWINDOW) as isize;
-            let new_ex_style = orig_ex_style & !remove_ex_mask;
+            let new_ex_style = (orig_ex_style & !remove_ex_mask) | (WS_EX_TOOLWINDOW as isize);
 
             if orig_menu != 0 {
                 SetMenu(emu_hwnd, 0);
             }
 
+            // Hide briefly while applying WS_EX_TOOLWINDOW so the Windows taskbar removes the extra button
+            ShowWindow(emu_hwnd, SW_HIDE);
             SetWindowLongPtrW(emu_hwnd, GWL_STYLE, new_style);
             SetWindowLongPtrW(emu_hwnd, GWL_EXSTYLE, new_ex_style);
-            SetParent(emu_hwnd, main_hwnd);
+            SetWindowLongPtrW(emu_hwnd, GWLP_HWNDPARENT, main_hwnd);
 
-            position_embedded_window(main_hwnd, emu_hwnd, top_bar_css_px, false);
+            let (x, y, width, height, iconic) =
+                get_viewport_screen_state(main_hwnd, top_bar_css_px, false);
+            if !iconic {
+                SetWindowPos(
+                    emu_hwnd,
+                    HWND_TOP,
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+                ShowWindow(emu_hwnd, SW_SHOW);
+            }
 
             SavedWindowState {
                 style: orig_style,
@@ -672,35 +872,28 @@ mod win32 {
             if IsWindow(main_hwnd) == 0 || IsWindow(emu_hwnd) == 0 {
                 return;
             }
-            let mut client = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            if GetClientRect(main_hwnd, &mut client) == 0 {
+            let (x, y, width, height, iconic) =
+                get_viewport_screen_state(main_hwnd, top_bar_css_px, fullscreen);
+
+            if iconic {
+                if IsWindowVisible(emu_hwnd) != 0 {
+                    ShowWindow(emu_hwnd, SW_HIDE);
+                }
                 return;
             }
 
-            let dpi = GetDpiForWindow(main_hwnd);
-            let scale = if dpi > 0 { dpi as f64 / 96.0 } else { 1.0 };
-            let top_px = if fullscreen {
-                0
-            } else {
-                (top_bar_css_px * scale).round() as i32
-            };
-
-            let width = (client.right - client.left).max(1);
-            let height = (client.bottom - client.top - top_px).max(1);
+            if IsWindowVisible(emu_hwnd) == 0 {
+                ShowWindow(emu_hwnd, SW_SHOWNOACTIVATE);
+            }
 
             SetWindowPos(
                 emu_hwnd,
-                HWND_TOP,
                 0,
-                top_px,
+                x,
+                y,
                 width,
                 height,
-                SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
         }
     }
@@ -716,7 +909,8 @@ mod win32 {
             if IsWindow(emu_hwnd) == 0 {
                 return;
             }
-            SetParent(emu_hwnd, 0);
+            ShowWindow(emu_hwnd, SW_HIDE);
+            SetWindowLongPtrW(emu_hwnd, GWLP_HWNDPARENT, 0);
             let restored_style = (orig_style & !(WS_CHILD as isize)) | (WS_VISIBLE as isize);
             SetWindowLongPtrW(emu_hwnd, GWL_STYLE, restored_style);
             SetWindowLongPtrW(emu_hwnd, GWL_EXSTYLE, orig_ex_style);
@@ -736,6 +930,7 @@ mod win32 {
                 h,
                 SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
+            ShowWindow(emu_hwnd, SW_SHOW);
             ShowWindow(emu_hwnd, SW_RESTORE);
             BringWindowToTop(emu_hwnd);
         }
@@ -747,12 +942,30 @@ mod win32 {
                 return;
             }
             let cur_tid = GetCurrentThreadId();
+            let fg_hwnd = GetForegroundWindow();
+            let fg_tid = if fg_hwnd != 0 {
+                GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut())
+            } else {
+                0
+            };
             let target_tid = GetWindowThreadProcessId(emu_hwnd, std::ptr::null_mut());
-            let attached = target_tid != 0 && target_tid != cur_tid && AttachThreadInput(cur_tid, target_tid, 1) != 0;
+
+            let attached_fg =
+                fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, 1) != 0;
+            let attached_target = target_tid != 0
+                && target_tid != cur_tid
+                && target_tid != fg_tid
+                && AttachThreadInput(cur_tid, target_tid, 1) != 0;
+
             BringWindowToTop(emu_hwnd);
+            SetForegroundWindow(emu_hwnd);
             SetFocus(emu_hwnd);
-            if attached {
+
+            if attached_target {
                 AttachThreadInput(cur_tid, target_tid, 0);
+            }
+            if attached_fg {
+                AttachThreadInput(cur_tid, fg_tid, 0);
             }
         }
     }
@@ -789,6 +1002,71 @@ mod win32 {
         unsafe {
             let fg = GetForegroundWindow();
             fg == main_hwnd || fg == emu_hwnd
+        }
+    }
+
+    fn send_key_event(vk: u16, key_up: bool) {
+        unsafe {
+            let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
+            let flags = if key_up { KEYEVENTF_KEYUP } else { 0 };
+            let input = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: vk,
+                        wScan: scan,
+                        dwFlags: flags,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            SendInput(1, &input, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn send_hotkey_to_window(emu_hwnd: isize, vk: u16, with_shift: bool) {
+        focus_window(emu_hwnd);
+        std::thread::sleep(Duration::from_millis(50));
+        if with_shift {
+            send_key_event(VK_LSHIFT, false);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        send_key_event(vk, false);
+        // Hold ~65ms so 60Hz DirectInput/SDL polling loops always capture the press
+        std::thread::sleep(Duration::from_millis(65));
+        send_key_event(vk, true);
+        if with_shift {
+            std::thread::sleep(Duration::from_millis(25));
+            send_key_event(VK_LSHIFT, true);
+        }
+    }
+
+    pub fn trigger_save_state_hotkey(emu_hwnd: isize, console_id: &str) -> bool {
+        match console_id {
+            "snes" | "gamecube" => {
+                send_hotkey_to_window(emu_hwnd, VK_F1, true);
+                true
+            }
+            "ps1" | "ps2" => {
+                send_hotkey_to_window(emu_hwnd, VK_F5, false);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn trigger_load_state_hotkey(emu_hwnd: isize, console_id: &str) -> bool {
+        match console_id {
+            "snes" | "gamecube" => {
+                send_hotkey_to_window(emu_hwnd, VK_F1, false);
+                true
+            }
+            "ps1" | "ps2" => {
+                send_hotkey_to_window(emu_hwnd, VK_F7, false);
+                true
+            }
+            _ => false,
         }
     }
 }

@@ -5,6 +5,7 @@ import {
   Cpu,
   Edit3,
   FileCode2,
+  FolderOpen,
   HardDrive,
   ImagePlus,
   Loader2,
@@ -25,18 +26,20 @@ import {
 } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/input";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
-import { getCoverImageUrl, pickCoverImageDialog } from "@/services/api";
+import { api, getCoverImageUrl, pickCoverImageDialog } from "@/services/api";
 import { cn, formatBytes, formatLastPlayed } from "@/lib/utils";
-import type { GameEntry, UpdateGamePayload } from "@/types";
+import type { GameEntry, GameSaveInfo, UpdateGamePayload } from "@/types";
 
 interface GameDetailModalProps {
   game: GameEntry | null;
+  workspacePath: string;
   emulatorInstalled: boolean;
   emulatorName: string;
   coverVersion: number;
   onClose: () => void;
   onPlay: (game: GameEntry) => Promise<void>;
   onOpenEmulators: () => void;
+  onOpenFolder: (path: string) => void;
   onSaveMetadata: (payload: UpdateGamePayload) => Promise<void>;
   onFetchOnlineMetadata: (gameId: string) => Promise<void>;
   onChangeLocalCover: (gameId: string, imagePath: string) => Promise<void>;
@@ -44,12 +47,14 @@ interface GameDetailModalProps {
 
 export const GameDetailModal: React.FC<GameDetailModalProps> = ({
   game,
+  workspacePath,
   emulatorInstalled,
   emulatorName,
   coverVersion,
   onClose,
   onPlay,
   onOpenEmulators,
+  onOpenFolder,
   onSaveMetadata,
   onFetchOnlineMetadata,
   onChangeLocalCover,
@@ -64,6 +69,7 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
     "play" | "save" | "scrape" | "cover" | null
   >(null);
   const [coverLoadError, setCoverLoadError] = useState(false);
+  const [saveInfo, setSaveInfo] = useState<GameSaveInfo | null>(null);
 
   useEffect(() => {
     if (game) {
@@ -74,8 +80,14 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
       setGenre(game.genre ?? "");
       setEditing(false);
       setCoverLoadError(false);
+      api
+        .getGameSaveInfo(workspacePath, game.console_id, game.rom_filename)
+        .then(setSaveInfo)
+        .catch(() => setSaveInfo(null));
+    } else {
+      setSaveInfo(null);
     }
-  }, [game, coverVersion]);
+  }, [game, coverVersion, workspacePath]);
 
   if (!game) return null;
 
@@ -317,12 +329,38 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
                   )}
                 </div>
 
-                {/* ROM Path info */}
-                <div className="mt-4 flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-400">
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                  <span className="truncate" title={game.rom_full_path}>
-                    {game.rom_rel_path}
-                  </span>
+                {/* ROM Path & Portable Save info */}
+                <div className="mt-4 space-y-2">
+                  <div className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/60 px-3 py-2 text-[11px] text-zinc-400">
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                    <span className="truncate" title={game.rom_full_path}>
+                      {game.rom_rel_path}
+                    </span>
+                  </div>
+
+                  {saveInfo?.has_save && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3 py-2 text-[11px] text-emerald-300">
+                      <span className="flex items-center gap-1.5 truncate">
+                        <Save className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <span className="truncate">
+                          Save portátil disponível ({saveInfo.files_count} arquivo
+                          {saveInfo.files_count > 1 ? "s" : ""})
+                          {saveInfo.saved_at
+                            ? ` • ${formatLastPlayed(saveInfo.saved_at)}`
+                            : ""}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenFolder(saveInfo.save_dir)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/30 cursor-pointer"
+                        title={saveInfo.save_dir}
+                      >
+                        <FolderOpen className="h-3 w-3" />
+                        Pasta
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Primary Actions */}

@@ -25,6 +25,7 @@ interface TopBarProps {
   isScanning: boolean;
   onScanGames: () => void;
   onOpenEmulators: () => void;
+  onOpenControls: () => void;
   onOpenSettings: () => void;
   installedEmulatorsCount: number;
   activeDownloadCount: number;
@@ -41,6 +42,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   isScanning,
   onScanGames,
   onOpenEmulators,
+  onOpenControls,
   onOpenSettings,
   installedEmulatorsCount,
   activeDownloadCount,
@@ -160,6 +162,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="rounded-md bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
               {installedEmulatorsCount}/5
             </span>
+          </Button>
+
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={onOpenControls}
+            title="Controles (PS5, PS4, Xbox, Switch, Teclado)"
+            aria-label="Controles"
+          >
+            <Gamepad2 className="h-4 w-4 text-violet-400" />
           </Button>
 
           <Button

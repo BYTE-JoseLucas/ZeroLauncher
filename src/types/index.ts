@@ -133,12 +133,78 @@ export interface ActiveGameSession {
   started_at: string;
 }
 
+export interface GameSaveInfo {
+  has_save: boolean;
+  has_savestate: boolean;
+  save_dir: string;
+  saved_at: string | null;
+  files_count: number;
+}
+
 export interface GameSessionEvent {
   game_id: string;
   status: "launching" | "embedded" | "detached" | "ended" | "fallback";
   fullscreen: boolean;
   message: string | null;
 }
+
+export interface ConnectedController {
+  index: number;
+  vendor_id: number;
+  product_id: number;
+  controller_type: "ps5" | "ps4" | "xbox" | "switch" | "generic";
+  display_name: string;
+  num_buttons: number;
+  num_axes: number;
+}
+
+export interface KeyboardBindings {
+  up: string;
+  down: string;
+  left: string;
+  right: string;
+  a: string;
+  b: string;
+  x: string;
+  y: string;
+  l: string;
+  r: string;
+  start: string;
+  select: string;
+}
+
+export interface ControllerConfig {
+  input_mode: "auto" | "gamepad" | "keyboard";
+  preferred_controller: "auto" | "ps5" | "ps4" | "xbox" | "switch";
+  snes_direction: "dpad" | "analog";
+  joystick_index: number | null;
+  enable_ui_gamepad: boolean;
+  keyboard: KeyboardBindings;
+}
+
+export const DEFAULT_KEYBOARD_BINDINGS: KeyboardBindings = {
+  up: "Up",
+  down: "Down",
+  left: "Left",
+  right: "Right",
+  a: "X",
+  b: "Z",
+  x: "S",
+  y: "A",
+  l: "Q",
+  r: "W",
+  start: "Return",
+  select: "RShift",
+};
+
+export const DEFAULT_CONTROLLER_CONFIG: ControllerConfig = {
+  input_mode: "auto",
+  preferred_controller: "auto",
+  snes_direction: "dpad",
+  joystick_index: null,
+  enable_ui_gamepad: true,
+  keyboard: DEFAULT_KEYBOARD_BINDINGS,
+};
 
 export interface UpdateGamePayload {
   game_id: string;

@@ -197,9 +197,109 @@ pub struct ActiveGameSession {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameSaveInfo {
+    pub has_save: bool,
+    pub has_savestate: bool,
+    pub save_dir: String,
+    pub saved_at: Option<String>,
+    pub files_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameSessionEvent {
     pub game_id: String,
     pub status: String, // "launching" | "embedded" | "detached" | "ended" | "fallback"
     pub fullscreen: bool,
     pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectedController {
+    pub index: u32,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub controller_type: String, // "ps5" | "ps4" | "xbox" | "switch" | "generic"
+    pub display_name: String,
+    pub num_buttons: u32,
+    pub num_axes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyboardBindings {
+    pub up: String,
+    pub down: String,
+    pub left: String,
+    pub right: String,
+    pub a: String,
+    pub b: String,
+    pub x: String,
+    pub y: String,
+    pub l: String,
+    pub r: String,
+    pub start: String,
+    pub select: String,
+}
+
+impl Default for KeyboardBindings {
+    fn default() -> Self {
+        Self {
+            up: "Up".to_string(),
+            down: "Down".to_string(),
+            left: "Left".to_string(),
+            right: "Right".to_string(),
+            a: "X".to_string(),
+            b: "Z".to_string(),
+            x: "S".to_string(),
+            y: "A".to_string(),
+            l: "Q".to_string(),
+            r: "W".to_string(),
+            start: "Return".to_string(),
+            select: "RShift".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControllerConfig {
+    #[serde(default = "default_input_mode")]
+    pub input_mode: String, // "auto" | "gamepad" | "keyboard"
+    #[serde(default = "default_preferred_controller")]
+    pub preferred_controller: String, // "auto" | "ps5" | "ps4" | "xbox" | "switch"
+    #[serde(default = "default_snes_direction")]
+    pub snes_direction: String, // "dpad" | "analog"
+    #[serde(default)]
+    pub joystick_index: Option<u32>,
+    #[serde(default = "default_true")]
+    pub enable_ui_gamepad: bool,
+    #[serde(default)]
+    pub keyboard: KeyboardBindings,
+}
+
+fn default_input_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_preferred_controller() -> String {
+    "auto".to_string()
+}
+
+fn default_snes_direction() -> String {
+    "dpad".to_string()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ControllerConfig {
+    fn default() -> Self {
+        Self {
+            input_mode: default_input_mode(),
+            preferred_controller: default_preferred_controller(),
+            snes_direction: default_snes_direction(),
+            joystick_index: None,
+            enable_ui_gamepad: true,
+            keyboard: KeyboardBindings::default(),
+        }
+    }
 }

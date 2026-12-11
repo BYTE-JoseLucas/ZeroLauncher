@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { CheckCircle2, AlertTriangle, Info, Loader2 } from "lucide-react";
+import { CheckCircle2, AlertTriangle, Info, Loader2, Sparkles } from "lucide-react";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
 import { TopBar } from "@/components/TopBar";
 import { GameGrid } from "@/components/GameGrid";
 import { GameDetailModal } from "@/components/GameDetailModal";
 import { EmulatorsDrawer } from "@/components/EmulatorsDrawer";
 import { SettingsModal } from "@/components/SettingsModal";
+import { ControlsModal } from "@/components/ControlsModal";
 import {
   EMBEDDED_TOP_BAR_HEIGHT,
   EmbeddedGameBar,
 } from "@/components/EmbeddedGameBar";
+import { useGamepadNavigation } from "@/hooks/useGamepadNavigation";
 import {
   api,
   getSavedWorkspacePath,
@@ -19,9 +21,11 @@ import {
   saveWorkspacePath,
 } from "@/services/api";
 import {
+  DEFAULT_CONTROLLER_CONFIG,
   DEFAULT_METADATA_SETTINGS,
   type ActiveGameSession,
   type ConsoleFilter,
+  type ControllerConfig,
   type DownloadProgressEvent,
   type EmulatorStatus,
   type GameEntry,
@@ -45,6 +49,9 @@ export const App: React.FC = () => {
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const [settings, setSettings] = useState<MetadataSettings>(DEFAULT_METADATA_SETTINGS);
+  const [controllerConfig, setControllerConfig] = useState<ControllerConfig>(
+    DEFAULT_CONTROLLER_CONFIG
+  );
   const [games, setGames] = useState<GameEntry[]>([]);
   const [emulators, setEmulators] = useState<EmulatorStatus[]>([]);
   const [selectedConsole, setSelectedConsole] = useState<ConsoleFilter>("all");
@@ -55,6 +62,7 @@ export const App: React.FC = () => {
   const [isScanning, setIsScanning] = useState(false);
   const [isScrapingAll, setIsScrapingAll] = useState(false);
   const [emulatorsOpen, setEmulatorsOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const [downloads, setDownloads] = useState<Record<string, DownloadProgressEvent>>({});
@@ -81,12 +89,14 @@ export const App: React.FC = () => {
 
   const refreshLibraryData = useCallback(
     async (wsPath: string, currentSettings: MetadataSettings) => {
-      const [emuList, cachedGames] = await Promise.all([
+      const [emuList, cachedGames, loadedCtrlCfg] = await Promise.all([
         api.getEmulatorsStatus(wsPath, currentSettings.catalog_url),
         api.getCachedGames(wsPath),
+        api.getControllerConfig(wsPath).catch(() => DEFAULT_CONTROLLER_CONFIG),
       ]);
       setEmulators(emuList);
       setGames(cachedGames);
+      setControllerConfig(loadedCtrlCfg);
       return cachedGames;
     },
     []
@@ -146,7 +156,7 @@ export const App: React.FC = () => {
             if (
               !cancelled &&
               cachedGames.length > 0 &&
-              cachedGames.every((g) => !g.cover_full_path)
+              cachedGames.some((g) => !g.cover_full_path)
             ) {
               void runBatchScrape(savedPath, loadedSettings, true, false);
             }
@@ -410,6 +420,37 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSaveEmbeddedGame = async () => {
+    try {
+      const info = await api.saveEmbeddedGame();
+      return info.files_count > 0
+        ? `Salvo (${info.files_count} arq.) na pasta do jogo!`
+        : "Save enviado ao emulador!";
+    } catch (err) {
+      showToast("error", String(err));
+      return "Erro ao salvar";
+    }
+  };
+
+  const handleLoadEmbeddedGame = async () => {
+    try {
+      return await api.loadEmbeddedGame();
+    } catch (err) {
+      showToast("error", String(err));
+      return "Erro ao carregar";
+    }
+  };
+
+  const handleSaveAndStopEmbeddedGame = async () => {
+    try {
+      await api.saveAndStopEmbeddedGame();
+      setActiveSession(null);
+      showToast("success", "Progresso salvo na pasta portátil do jogo!");
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
   const handleStopEmbeddedGame = async () => {
     try {
       await api.stopEmbeddedGame();
@@ -504,6 +545,25 @@ export const App: React.FC = () => {
     showToast("success", "Configurações salvas.");
   };
 
+  const handleSaveControllerConfig = async (newConfig: ControllerConfig) => {
+    if (!workspacePath) return;
+    try {
+      const applied = await api.saveAndApplyControllerConfig(
+        workspacePath,
+        newConfig
+      );
+      setControllerConfig(newConfig);
+      showToast(
+        "success",
+        applied.length > 0
+          ? `Controles salvos e aplicados em: ${applied.map((c) => c.toUpperCase()).join(", ")}.`
+          : "Configuração de controles salva."
+      );
+    } catch (err) {
+      showToast("error", String(err));
+    }
+  };
+
   const handleOpenFolder = async (path: string) => {
     try {
       await api.openPathInExplorer(path);
@@ -565,6 +625,30 @@ export const App: React.FC = () => {
     [downloads]
   );
 
+  const missingCoversCount = useMemo(
+    () => games.filter((g) => !g.cover_full_path).length,
+    [games]
+  );
+
+  useGamepadNavigation({
+    enabled:
+      Boolean(workspacePath) &&
+      !activeSession &&
+      !emulatorsOpen &&
+      !controlsOpen &&
+      !settingsOpen &&
+      controllerConfig.enable_ui_gamepad,
+    hasOpenDetailModal: Boolean(selectedGame),
+    selectedConsole,
+    onSelectConsole: setSelectedConsole,
+    onCloseDetailModal: () => setSelectedGameId(null),
+    onPlaySelectedGame: () => {
+      if (selectedGame && selectedGameEmulator?.installed) {
+        void handleLaunchGame(selectedGame);
+      }
+    },
+  });
+
   if (booting) {
     return (
       <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-zinc-950 text-zinc-400">
@@ -591,10 +675,13 @@ export const App: React.FC = () => {
         session={activeSession}
         phase={sessionPhase}
         statusMessage={sessionStatusMsg}
+        onSaveGame={handleSaveEmbeddedGame}
+        onLoadGame={handleLoadEmbeddedGame}
         onFocusGame={handleFocusEmbeddedGame}
         onToggleFullscreen={handleToggleEmbeddedFullscreen}
         onDetachGame={handleDetachEmbeddedGame}
-        onStopGame={handleStopEmbeddedGame}
+        onSaveAndStopGame={handleSaveAndStopEmbeddedGame}
+        onStopGameWithoutSaving={handleStopEmbeddedGame}
       />
     );
   }
@@ -612,6 +699,7 @@ export const App: React.FC = () => {
         isScanning={isScanning}
         onScanGames={handleScanGames}
         onOpenEmulators={() => setEmulatorsOpen(true)}
+        onOpenControls={() => setControlsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         installedEmulatorsCount={installedEmulatorsCount}
         activeDownloadCount={activeDownloadCount}
@@ -640,6 +728,28 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {!isScrapingAll && missingCoversCount > 0 && games.length > 0 && (
+          <div className="border-b border-zinc-800/80 bg-zinc-900/40 px-5 py-2 text-xs text-zinc-300">
+            <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
+              <span className="truncate">
+                {missingCoversCount}{" "}
+                {missingCoversCount === 1
+                  ? "jogo ainda está sem capa"
+                  : "jogos ainda estão sem capa"}
+                .
+              </span>
+              <button
+                type="button"
+                onClick={() => handleScrapeAllMissing(true)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1 text-[11px] font-medium text-violet-200 transition-colors hover:bg-violet-500/25 cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+                Buscar capas em outras fontes
+              </button>
+            </div>
+          </div>
+        )}
+
         <GameGrid
           games={filteredGames}
           totalGamesInLibrary={games.length}
@@ -662,12 +772,14 @@ export const App: React.FC = () => {
       {/* Modals & Drawers */}
       <GameDetailModal
         game={selectedGame}
+        workspacePath={workspacePath}
         emulatorInstalled={selectedGameEmulator?.installed ?? false}
         emulatorName={selectedGameEmulator?.entry.name ?? "Emulador"}
         coverVersion={coverVersion}
         onClose={() => setSelectedGameId(null)}
         onPlay={handleLaunchGame}
         onOpenEmulators={() => setEmulatorsOpen(true)}
+        onOpenFolder={handleOpenFolder}
         onSaveMetadata={handleSaveGameMetadata}
         onFetchOnlineMetadata={handleFetchSingleMetadata}
         onChangeLocalCover={handleChangeLocalCover}
@@ -683,6 +795,14 @@ export const App: React.FC = () => {
         onCheckAllUpdates={handleCheckAllUpdates}
         onReconfigureSaves={handleReconfigureSaves}
         onOpenFolder={handleOpenFolder}
+      />
+
+      <ControlsModal
+        open={controlsOpen}
+        onClose={() => setControlsOpen(false)}
+        workspacePath={workspacePath}
+        config={controllerConfig}
+        onSaveAndApply={handleSaveControllerConfig}
       />
 
       <SettingsModal

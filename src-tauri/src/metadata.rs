@@ -33,7 +33,7 @@ struct LibretroIndexCache {
 
 fn build_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent("ZeroLauncher/0.1.0")
+        .user_agent("ZeroLauncher/0.1.0 (https://github.com/BYTE-JoseLucas/ZeroLauncher)")
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())
@@ -274,12 +274,17 @@ fn libretro_repo_name(system_name: &str) -> String {
     system_name.trim().replace(' ', "_")
 }
 
-fn libretro_raw_boxart_url(repo: &str, filename: &str) -> String {
+fn libretro_raw_url(repo: &str, folder: &str, filename: &str) -> String {
     format!(
-        "https://raw.githubusercontent.com/libretro-thumbnails/{}/master/Named_Boxarts/{}",
+        "https://raw.githubusercontent.com/libretro-thumbnails/{}/master/{}/{}",
         urlencoding::encode(repo),
+        folder,
         urlencoding::encode(filename)
     )
+}
+
+fn libretro_raw_boxart_url(repo: &str, filename: &str) -> String {
+    libretro_raw_url(repo, "Named_Boxarts", filename)
 }
 
 fn strip_bracketed_tags(input: &str) -> String {
@@ -538,20 +543,20 @@ fn find_best_libretro_match(files: &[String], rom_filename: &str, clean_title: &
     fuzzy_best.map(|(_, f)| f.clone())
 }
 
-async fn load_or_fetch_libretro_index(
+async fn load_or_fetch_libretro_folder_index(
     client: &reqwest::Client,
     workspace: &Path,
-    emu: &EmulatorCatalogEntry,
+    cache_key: &str,
+    repo: &str,
+    folder: &str,
     github_token: &str,
 ) -> Option<Vec<String>> {
-    let system_name = emu.libretro_system_name.as_deref()?;
-    let repo = libretro_repo_name(system_name);
-    let cache_file = metadata_dir(workspace).join(format!("libretro-index-{}.json", emu.id));
+    let cache_file = metadata_dir(workspace).join(format!("libretro-index-{}.json", cache_key));
 
     // Reuse local index cache for 7 days to avoid repeated GitHub API calls
     if let Ok(raw) = fs::read_to_string(&cache_file) {
         if let Ok(cached) = serde_json::from_str::<LibretroIndexCache>(&raw) {
-            if cached.repo == repo && !cached.files.is_empty() {
+            if cached.repo == format!("{}/{}", repo, folder) && !cached.files.is_empty() {
                 if let Ok(ts) = chrono::DateTime::parse_from_rfc3339(&cached.fetched_at) {
                     if Utc::now().signed_duration_since(ts.with_timezone(&Utc))
                         < ChronoDuration::days(7)
@@ -565,7 +570,7 @@ async fn load_or_fetch_libretro_index(
 
     let root_url = format!(
         "https://api.github.com/repos/libretro-thumbnails/{}/git/trees/master",
-        urlencoding::encode(&repo)
+        urlencoding::encode(repo)
     );
     let mut req = client.get(&root_url);
     if !github_token.trim().is_empty() {
@@ -576,16 +581,16 @@ async fn load_or_fetch_libretro_index(
         return None;
     }
     let root_json: serde_json::Value = root_resp.json().await.ok()?;
-    let boxarts_tree_url = root_json
+    let target_tree_url = root_json
         .get("tree")?
         .as_array()?
         .iter()
-        .find(|item| item.get("path").and_then(|p| p.as_str()) == Some("Named_Boxarts"))
+        .find(|item| item.get("path").and_then(|p| p.as_str()) == Some(folder))
         .and_then(|item| item.get("url"))
         .and_then(|u| u.as_str())?
         .to_string();
 
-    let mut tree_req = client.get(&boxarts_tree_url);
+    let mut tree_req = client.get(&target_tree_url);
     if !github_token.trim().is_empty() {
         tree_req = tree_req.header("Authorization", format!("Bearer {}", github_token.trim()));
     }
@@ -609,7 +614,7 @@ async fn load_or_fetch_libretro_index(
 
     let _ = fs::create_dir_all(metadata_dir(workspace));
     let cache_obj = LibretroIndexCache {
-        repo,
+        repo: format!("{}/{}", repo, folder),
         fetched_at: Utc::now().to_rfc3339(),
         files: files.clone(),
     };
@@ -618,6 +623,211 @@ async fn load_or_fetch_libretro_index(
     }
 
     Some(files)
+}
+
+async fn load_or_fetch_libretro_index(
+    client: &reqwest::Client,
+    workspace: &Path,
+    emu: &EmulatorCatalogEntry,
+    github_token: &str,
+) -> Option<Vec<String>> {
+    let system_name = emu.libretro_system_name.as_deref()?;
+    let repo = libretro_repo_name(system_name);
+    load_or_fetch_libretro_folder_index(
+        client,
+        workspace,
+        &emu.id,
+        &repo,
+        "Named_Boxarts",
+        github_token,
+    )
+    .await
+}
+
+fn url_extension_without_query(url: &str) -> &str {
+    let without_query = url.split('?').next().unwrap_or(url);
+    Path::new(without_query)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+}
+
+fn is_wikipedia_title_relevant(query_title: &str, wiki_title: &str) -> bool {
+    let q_norm = normalize_for_match(query_title);
+    let w_norm = normalize_for_match(wiki_title);
+    if q_norm.is_empty() || w_norm.is_empty() {
+        return false;
+    }
+    let w_lower = wiki_title.to_lowercase();
+    if w_lower.contains("disambiguation") || w_lower.starts_with("list of ") {
+        return false;
+    }
+
+    let q_words: Vec<&str> = q_norm
+        .split_whitespace()
+        .filter(|w| w.len() >= 2)
+        .collect();
+    if q_words.is_empty() {
+        return false;
+    }
+    let matches = q_words
+        .iter()
+        .filter(|qw| w_norm.split_whitespace().any(|ww| ww == **qw || ww.starts_with(*qw)))
+        .count();
+
+    // Require at least 50% of meaningful words (or >= 2 words) to overlap
+    matches >= 2 || (matches * 2 >= q_words.len() && matches >= 1)
+}
+
+/// Provider 4: Libretro Named_Titles (official game title screen fallback) + Satellaview for SNES `BS ` ROMs
+async fn query_libretro_secondary_art(
+    client: &reqwest::Client,
+    workspace: &Path,
+    game: &GameEntry,
+    emu: &EmulatorCatalogEntry,
+    github_token: &str,
+    extra_indices: &mut HashMap<String, Option<Vec<String>>>,
+) -> Option<ScrapedMetadata> {
+    // 1. For SNES `BS ` Broadcast Satellaview ROMs, try the Satellaview boxarts repo first
+    if emu.id == "snes" && game.clean_title.to_lowercase().starts_with("bs ") {
+        let sat_key = "satellaview-boxarts".to_string();
+        if !extra_indices.contains_key(&sat_key) {
+            let idx = load_or_fetch_libretro_folder_index(
+                client,
+                workspace,
+                &sat_key,
+                "Nintendo_-_Satellaview",
+                "Named_Boxarts",
+                github_token,
+            )
+            .await;
+            extra_indices.insert(sat_key.clone(), idx);
+        }
+        if let Some(Some(files)) = extra_indices.get(&sat_key) {
+            let trimmed_bs = game
+                .clean_title
+                .trim_start_matches("BS ")
+                .trim_start_matches("bs ");
+            if let Some(matched) = find_best_libretro_match(files, &game.rom_filename, trimmed_bs)
+                .or_else(|| find_best_libretro_match(files, &game.rom_filename, &game.clean_title))
+            {
+                return Some(ScrapedMetadata {
+                    cover_url: Some(libretro_raw_boxart_url("Nintendo_-_Satellaview", &matched)),
+                    source: "Libretro Satellaview".to_string(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    // 2. Try Libretro Named_Titles (official game title screen) for this console
+    let system_name = emu.libretro_system_name.as_deref()?;
+    let repo = libretro_repo_name(system_name);
+    let titles_key = format!("{}-titles", emu.id);
+    if !extra_indices.contains_key(&titles_key) {
+        let idx = load_or_fetch_libretro_folder_index(
+            client,
+            workspace,
+            &titles_key,
+            &repo,
+            "Named_Titles",
+            github_token,
+        )
+        .await;
+        extra_indices.insert(titles_key.clone(), idx);
+    }
+
+    if let Some(Some(files)) = extra_indices.get(&titles_key) {
+        if let Some(matched) =
+            find_best_libretro_match(files, &game.rom_filename, &game.clean_title)
+        {
+            return Some(ScrapedMetadata {
+                cover_url: Some(libretro_raw_url(&repo, "Named_Titles", &matched)),
+                source: "Libretro Title Art".to_string(),
+                ..Default::default()
+            });
+        }
+    }
+
+    None
+}
+
+/// Provider 5: Wikipedia / Wikimedia API (zero API key required! Great fallback for Switch,
+/// Japanese exclusives, hacks, and rare ROMs).
+async fn query_wikipedia_cover(
+    client: &reqwest::Client,
+    game: &GameEntry,
+    emu: &EmulatorCatalogEntry,
+) -> Option<ScrapedMetadata> {
+    let queries = vec![
+        format!("{} {}", game.clean_title, emu.console_full_name),
+        format!("{} video game", game.clean_title),
+        game.clean_title.clone(),
+    ];
+
+    for query in queries {
+        let url = format!(
+            "https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrlimit=4&prop=pageimages|extracts&pilicense=any&piprop=thumbnail&pithumbsize=600&exintro=1&explaintext=1&exchars=420&format=json",
+            urlencoding::encode(&query)
+        );
+
+        let Ok(resp) = client.get(&url).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(json) = resp.json::<serde_json::Value>().await else {
+            continue;
+        };
+        let Some(pages_obj) = json
+            .get("query")
+            .and_then(|q| q.get("pages"))
+            .and_then(|p| p.as_object())
+        else {
+            continue;
+        };
+
+        let mut pages: Vec<&serde_json::Value> = pages_obj.values().collect();
+        pages.sort_by_key(|p| p.get("index").and_then(|i| i.as_u64()).unwrap_or(999));
+
+        for page in pages {
+            let page_title = page.get("title").and_then(|t| t.as_str()).unwrap_or("");
+            if !is_wikipedia_title_relevant(&game.clean_title, page_title) {
+                continue;
+            }
+            let Some(thumb_url) = page
+                .get("thumbnail")
+                .and_then(|t| t.get("source"))
+                .and_then(|s| s.as_str())
+            else {
+                continue;
+            };
+            let ext = url_extension_without_query(thumb_url).to_lowercase();
+            // Skip SVG icons/diagrams or non-raster images
+            if ext == "svg" || thumb_url.to_lowercase().contains(".svg") {
+                continue;
+            }
+
+            let description = page
+                .get("extract")
+                .and_then(|e| e.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| s.len() >= 40);
+
+            return Some(ScrapedMetadata {
+                title: None,
+                description,
+                cover_url: Some(thumb_url.to_string()),
+                release_year: None,
+                developer: None,
+                genre: None,
+                source: "Wikipedia".to_string(),
+            });
+        }
+    }
+
+    None
 }
 
 async fn query_libretro_direct_probe(
@@ -768,9 +978,10 @@ async fn download_cover_to_cache(
         break;
     }
 
-    let ext = if content_type.contains("webp") || current_url.to_lowercase().ends_with(".webp") {
+    let url_ext = url_extension_without_query(&current_url).to_lowercase();
+    let ext = if content_type.contains("webp") || url_ext == "webp" {
         "webp"
-    } else if content_type.contains("png") || current_url.to_lowercase().ends_with(".png") {
+    } else if content_type.contains("png") || url_ext == "png" {
         "png"
     } else {
         "jpg"
@@ -798,41 +1009,144 @@ async fn download_cover_to_cache(
     Ok(filename)
 }
 
-async fn scrape_single(
+fn merge_scraped_result(
+    best_meta: &mut Option<ScrapedMetadata>,
+    downloaded_cover: &mut Option<String>,
+    incoming: ScrapedMetadata,
+    downloaded: Option<String>,
+) {
+    let got_cover = downloaded.is_some();
+    if got_cover {
+        *downloaded_cover = downloaded;
+    }
+    match best_meta {
+        None => *best_meta = Some(incoming),
+        Some(ref mut existing) => {
+            if existing.title.is_none() {
+                existing.title = incoming.title;
+            }
+            if existing.description.is_none() {
+                existing.description = incoming.description;
+            }
+            if existing.release_year.is_none() {
+                existing.release_year = incoming.release_year;
+            }
+            if existing.developer.is_none() {
+                existing.developer = incoming.developer;
+            }
+            if existing.genre.is_none() {
+                existing.genre = incoming.genre;
+            }
+            if got_cover && existing.cover_url.is_none() {
+                existing.cover_url = incoming.cover_url;
+                existing.source = incoming.source;
+            }
+        }
+    }
+}
+
+/// Multi-source cover & metadata cascade:
+/// Tries configured primary providers first, then Libretro Boxart -> Libretro Titles/Satellaview -> Wikipedia.
+/// Importantly, if a source returns a URL that fails to download, it automatically continues to the next source!
+async fn scrape_and_download_cascade(
     client: &reqwest::Client,
+    workspace: &Path,
     game: &GameEntry,
     emu: &EmulatorCatalogEntry,
     settings: &MetadataSettings,
-    libretro_index: Option<&[String]>,
-) -> Option<ScrapedMetadata> {
-    let primary = match settings.provider.as_str() {
-        "screenscraper" => query_screenscraper(client, game, emu, settings).await,
-        "rawg" => query_rawg(client, game, emu, settings).await,
-        "libretro" => return query_libretro_boxart(client, game, emu, libretro_index).await,
-        _ => {
-            // Auto priority: ScreenScraper (PT-BR) -> RAWG -> Libretro Boxart (zero-key)
-            if let Some(meta) = query_screenscraper(client, game, emu, settings).await {
-                Some(meta)
-            } else {
-                query_rawg(client, game, emu, settings).await
-            }
-        }
-    };
+    libretro_boxart_index: Option<&[String]>,
+    extra_indices: &mut HashMap<String, Option<Vec<String>>>,
+    need_cover: bool,
+) -> (Option<ScrapedMetadata>, Option<String>) {
+    let mut best_meta: Option<ScrapedMetadata> = None;
+    let mut downloaded_cover: Option<String> = None;
 
-    // Always fall back to Libretro Boxart when primary returned nothing or lacked cover art
-    match primary {
-        Some(mut meta) => {
-            if meta.cover_url.is_none() {
-                if let Some(libretro) =
-                    query_libretro_boxart(client, game, emu, libretro_index).await
-                {
-                    meta.cover_url = libretro.cover_url;
+    // Stage 1: ScreenScraper (if selected or auto, and credentials exist)
+    if settings.provider == "screenscraper" || settings.provider == "auto" {
+        if let Some(meta) = query_screenscraper(client, game, emu, settings).await {
+            let cov = if need_cover {
+                if let Some(ref u) = meta.cover_url {
+                    download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                } else {
+                    None
                 }
-            }
-            Some(meta)
+            } else {
+                None
+            };
+            merge_scraped_result(&mut best_meta, &mut downloaded_cover, meta, cov);
         }
-        None => query_libretro_boxart(client, game, emu, libretro_index).await,
     }
+
+    // Stage 2: RAWG (if selected or auto, and still missing text or cover)
+    if (settings.provider == "rawg" || settings.provider == "auto")
+        && (best_meta.is_none() || (need_cover && downloaded_cover.is_none()))
+    {
+        if let Some(meta) = query_rawg(client, game, emu, settings).await {
+            let cov = if need_cover && downloaded_cover.is_none() {
+                if let Some(ref u) = meta.cover_url {
+                    download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            merge_scraped_result(&mut best_meta, &mut downloaded_cover, meta, cov);
+        }
+    }
+
+    // Stage 3: Libretro Named_Boxarts (GitHub official mirror + symlink resolution)
+    if need_cover && downloaded_cover.is_none() {
+        if let Some(meta) = query_libretro_boxart(client, game, emu, libretro_boxart_index).await {
+            let cov = if let Some(ref u) = meta.cover_url {
+                download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+            } else {
+                None
+            };
+            if cov.is_some() {
+                merge_scraped_result(&mut best_meta, &mut downloaded_cover, meta, cov);
+            }
+        }
+    }
+
+    // Stage 4: Libretro Satellaview (for SNES BS ROMs) & Named_Titles (official title screen)
+    if need_cover && downloaded_cover.is_none() {
+        if let Some(meta) = query_libretro_secondary_art(
+            client,
+            workspace,
+            game,
+            emu,
+            &settings.github_token,
+            extra_indices,
+        )
+        .await
+        {
+            let cov = if let Some(ref u) = meta.cover_url {
+                download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+            } else {
+                None
+            };
+            if cov.is_some() {
+                merge_scraped_result(&mut best_meta, &mut downloaded_cover, meta, cov);
+            }
+        }
+    }
+
+    // Stage 5: Wikipedia / Wikimedia API (zero-key universal fallback across all consoles & rare ROMs)
+    if need_cover && downloaded_cover.is_none() {
+        if let Some(meta) = query_wikipedia_cover(client, game, emu).await {
+            let cov = if let Some(ref u) = meta.cover_url {
+                download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+            } else {
+                None
+            };
+            if cov.is_some() {
+                merge_scraped_result(&mut best_meta, &mut downloaded_cover, meta, cov);
+            }
+        }
+    }
+
+    (best_meta, downloaded_cover)
 }
 
 pub async fn fetch_metadata_for_game(
@@ -859,16 +1173,21 @@ pub async fn fetch_metadata_for_game(
 
     let libretro_index =
         load_or_fetch_libretro_index(&client, workspace, emu, &settings.github_token).await;
+    let mut extra_indices = HashMap::new();
 
-    if let Some(scraped) = scrape_single(
+    let (scraped_opt, downloaded_cover) = scrape_and_download_cascade(
         &client,
+        workspace,
         &game_snapshot,
         emu,
         settings,
         libretro_index.as_deref(),
+        &mut extra_indices,
+        true,
     )
-    .await
-    {
+    .await;
+
+    if let Some(scraped) = scraped_opt {
         let target = &mut cache.games[idx];
         if !target.custom_edited {
             if let Some(t) = scraped.title {
@@ -890,13 +1209,8 @@ pub async fn fetch_metadata_for_game(
             target.genre = Some(g);
         }
         target.metadata_source = Some(scraped.source);
-
-        if let Some(ref cover_url) = scraped.cover_url {
-            if let Ok(cover_file) =
-                download_cover_to_cache(&client, workspace, &target.id, cover_url).await
-            {
-                target.cover_file = Some(cover_file);
-            }
+        if let Some(cover_file) = downloaded_cover {
+            target.cover_file = Some(cover_file);
         }
     }
 
@@ -937,8 +1251,9 @@ pub async fn fetch_missing_metadata_batch(
         .map(|(i, _)| i)
         .collect();
 
-    // Preload Libretro index once per distinct console present in target games
+    // Preload Libretro boxart index once per distinct console present in target games
     let mut libretro_indices: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    let mut extra_indices: HashMap<String, Option<Vec<String>>> = HashMap::new();
     for &idx in &target_indices {
         let console_id = cache.games[idx].console_id.clone();
         if libretro_indices.contains_key(&console_id) {
@@ -969,11 +1284,26 @@ pub async fn fetch_missing_metadata_batch(
             .get(&snapshot.console_id)
             .and_then(|opt| opt.as_deref());
 
+        let need_cover =
+            snapshot.cover_file.is_none() || snapshot.cover_full_path.is_none() || !only_missing;
+
         let mut found = false;
         let mut source = None;
         let mut updated_game: Option<GameEntry> = None;
 
-        if let Some(scraped) = scrape_single(&client, &snapshot, emu, settings, index_slice).await {
+        let (scraped_opt, downloaded_cover) = scrape_and_download_cascade(
+            &client,
+            workspace,
+            &snapshot,
+            emu,
+            settings,
+            index_slice,
+            &mut extra_indices,
+            need_cover,
+        )
+        .await;
+
+        if let Some(scraped) = scraped_opt {
             let target = &mut cache.games[idx];
             let mut changed = false;
 
@@ -982,9 +1312,11 @@ pub async fn fetch_missing_metadata_batch(
                     target.title = t;
                     changed = true;
                 }
-                if let Some(d) = scraped.description {
-                    target.description = Some(d);
-                    changed = true;
+                if target.description.is_none() {
+                    if let Some(d) = scraped.description {
+                        target.description = Some(d);
+                        changed = true;
+                    }
                 }
             }
             if target.release_year.is_none() && scraped.release_year.is_some() {
@@ -1000,15 +1332,9 @@ pub async fn fetch_missing_metadata_batch(
                 changed = true;
             }
 
-            if target.cover_file.is_none() || target.cover_full_path.is_none() || !only_missing {
-                if let Some(ref cover_url) = scraped.cover_url {
-                    if let Ok(cover_file) =
-                        download_cover_to_cache(&client, workspace, &target.id, cover_url).await
-                    {
-                        target.cover_file = Some(cover_file);
-                        changed = true;
-                    }
-                }
+            if let Some(cover_file) = downloaded_cover {
+                target.cover_file = Some(cover_file);
+                changed = true;
             }
 
             if changed {
@@ -1244,6 +1570,17 @@ mod tests {
         assert_eq!(
             resolved.as_deref(),
             Some("https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/Donkey%20Kong%20Country%20%28USA%29.png")
+        );
+    }
+
+    #[test]
+    fn test_wikipedia_relevance_and_url_ext() {
+        assert!(is_wikipedia_title_relevant("Super Mario Odyssey", "Super Mario Odyssey"));
+        assert!(is_wikipedia_title_relevant("Street Fighter 5", "Street Fighter V"));
+        assert!(!is_wikipedia_title_relevant("Street Fighter 5", "List of fighting games"));
+        assert_eq!(
+            url_extension_without_query("https://upload.wikimedia.org/foo/Cover.png?utm_source=en"),
+            "png"
         );
     }
 }

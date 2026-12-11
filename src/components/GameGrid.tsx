@@ -210,6 +210,7 @@ export const GameGrid: React.FC<GameGridProps> = ({
           return (
             <div
               key={game.id}
+              data-game-card="true"
               onClick={() => onSelectGame(game)}
               role="button"
               tabIndex={0}

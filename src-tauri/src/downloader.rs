@@ -617,9 +617,23 @@ pub fn launch_game_process(
         )
     })?;
 
-    // Ensure saves redirection is active right before launching
+    // Ensure saves redirection, portable save sync, and controller configuration are active before launching
     let _ = ensure_console_directories(workspace, &entry.id);
     let _ = configure_emulator_saves(workspace, &entry.id, &emu_dir);
+    let _ = crate::saves::restore_game_saves_to_emulator(
+        workspace,
+        &entry.id,
+        &cache.games[game_idx].rom_filename,
+    );
+    let ctrl_cfg = crate::controls::load_controller_config(workspace);
+    let detected_ctrls = crate::controls::detect_connected_controllers();
+    let _ = crate::controls::apply_controls_for_emulator(
+        workspace,
+        &entry.id,
+        &emu_dir,
+        &ctrl_cfg,
+        &detected_ctrls,
+    );
 
     let rom_str = rom_path.to_string_lossy().to_string();
     let args: Vec<String> = entry

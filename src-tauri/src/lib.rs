@@ -1,4 +1,5 @@
 mod catalog;
+mod controls;
 mod downloader;
 mod embed;
 mod metadata;
@@ -9,8 +10,9 @@ mod workspace;
 
 use embed::EmbedManager;
 use models::{
-    ActiveGameSession, Catalog, EmulatorStatus, GameEntry, InstalledEmulatorInfo, MetadataSettings,
-    ReleaseCheckResult, ScanResult, UpdateGamePayload, WorkspaceStatus,
+    ActiveGameSession, Catalog, ConnectedController, ControllerConfig, EmulatorStatus, GameEntry,
+    GameSaveInfo, InstalledEmulatorInfo, MetadataSettings, ReleaseCheckResult, ScanResult,
+    UpdateGamePayload, WorkspaceStatus,
 };
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, State, WindowEvent};
@@ -180,6 +182,8 @@ async fn launch_game(
         let session = embed_mgr.start_embedded_session(
             &app,
             child,
+            ws,
+            game.rom_filename,
             game.id,
             game.title,
             game.console_id,
@@ -200,6 +204,36 @@ fn get_active_game_session(embed_mgr: State<'_, EmbedManager>) -> Option<ActiveG
 #[tauri::command]
 fn stop_embedded_game(app: AppHandle, embed_mgr: State<'_, EmbedManager>) -> Result<(), String> {
     embed_mgr.stop_active(&app)
+}
+
+#[tauri::command]
+async fn save_embedded_game(
+    embed_mgr: State<'_, EmbedManager>,
+) -> Result<GameSaveInfo, String> {
+    embed_mgr.save_active_game()
+}
+
+#[tauri::command]
+async fn load_embedded_game(embed_mgr: State<'_, EmbedManager>) -> Result<String, String> {
+    embed_mgr.load_active_game()
+}
+
+#[tauri::command]
+async fn save_and_stop_embedded_game(
+    app: AppHandle,
+    embed_mgr: State<'_, EmbedManager>,
+) -> Result<GameSaveInfo, String> {
+    embed_mgr.save_and_stop_active(&app)
+}
+
+#[tauri::command]
+fn get_game_save_info(
+    workspace_path: String,
+    console_id: String,
+    rom_filename: String,
+) -> GameSaveInfo {
+    let ws = PathBuf::from(&workspace_path);
+    saves::get_game_save_info(&ws, &console_id, &rom_filename)
 }
 
 #[tauri::command]
@@ -268,6 +302,27 @@ fn set_game_cover(
 }
 
 #[tauri::command]
+fn list_connected_controllers() -> Vec<ConnectedController> {
+    controls::detect_connected_controllers()
+}
+
+#[tauri::command]
+fn get_controller_config(workspace_path: String) -> ControllerConfig {
+    let ws = PathBuf::from(&workspace_path);
+    controls::load_controller_config(&ws)
+}
+
+#[tauri::command]
+fn save_and_apply_controller_config(
+    workspace_path: String,
+    config: ControllerConfig,
+) -> Result<Vec<String>, String> {
+    let ws = PathBuf::from(&workspace_path);
+    controls::save_controller_config(&ws, &config)?;
+    controls::apply_controls_to_all_emulators(&ws, &config)
+}
+
+#[tauri::command]
 fn open_path_in_explorer(path: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
     if !target.exists() {
@@ -293,7 +348,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| match event {
-            WindowEvent::Resized(_) => {
+            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 if let Some(mgr) = window.app_handle().try_state::<EmbedManager>() {
                     mgr.resize_active();
                 }
@@ -319,6 +374,10 @@ pub fn run() {
             launch_game,
             get_active_game_session,
             stop_embedded_game,
+            save_embedded_game,
+            load_embedded_game,
+            save_and_stop_embedded_game,
+            get_game_save_info,
             detach_embedded_game,
             toggle_embedded_fullscreen,
             focus_embedded_game,
@@ -326,6 +385,9 @@ pub fn run() {
             fetch_all_metadata,
             update_game_metadata,
             set_game_cover,
+            list_connected_controllers,
+            get_controller_config,
+            save_and_apply_controller_config,
             open_path_in_explorer,
         ])
         .run(tauri::generate_context!())
