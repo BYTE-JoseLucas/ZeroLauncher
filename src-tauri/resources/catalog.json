@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-10T00:00:00Z",
+  "updated_at": "2026-12-11T05:19:07Z",
   "emulators": [
     {
       "id": "snes",
@@ -12,12 +12,23 @@
       "repo": "snes9xgit/snes9x",
       "api_base": null,
       "asset_pattern": "(?i)snes9x-.*-win32-x64\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/snes9xgit/snes9x/releases/download/1.63/snes9x-1.63-win32-x64.zip",
+      "latest_version": "1.63",
       "executable_name": "snes9x-x64.exe",
-      "executable_fallbacks": ["snes9x-x64.exe", "snes9x.exe"],
-      "rom_extensions": ["sfc", "smc", "fig", "swc", "zip"],
-      "launch_args": ["{rom_path}"],
+      "executable_fallbacks": [
+        "snes9x-x64.exe",
+        "snes9x.exe"
+      ],
+      "rom_extensions": [
+        "sfc",
+        "smc",
+        "fig",
+        "swc",
+        "zip"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
       "screenscraper_system_id": 4,
       "rawg_platform_id": 79,
       "libretro_system_name": "Nintendo - Super Nintendo Entertainment System",
@@ -34,12 +45,26 @@
       "repo": "stenzek/duckstation",
       "api_base": null,
       "asset_pattern": "(?i)duckstation-windows-x64-release\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/stenzek/duckstation/releases/download/preview/duckstation-windows-x64-release.zip",
+      "latest_version": "preview",
       "executable_name": "duckstation-qt-x64-ReleaseLTCG.exe",
-      "executable_fallbacks": ["duckstation-qt", "duckstation"],
-      "rom_extensions": ["chd", "cue", "pbp", "m3u", "iso", "bin"],
-      "launch_args": ["-batch", "--", "{rom_path}"],
+      "executable_fallbacks": [
+        "duckstation-qt",
+        "duckstation"
+      ],
+      "rom_extensions": [
+        "chd",
+        "cue",
+        "pbp",
+        "m3u",
+        "iso",
+        "bin"
+      ],
+      "launch_args": [
+        "-batch",
+        "--",
+        "{rom_path}"
+      ],
       "screenscraper_system_id": 57,
       "rawg_platform_id": 27,
       "libretro_system_name": "Sony - PlayStation",
@@ -56,12 +81,26 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.226/pcsx2-v2.9.226-windows-x64-Qt.7z",
+      "latest_version": "v2.9.226",
       "executable_name": "pcsx2-qt.exe",
-      "executable_fallbacks": ["pcsx2-qt.exe", "pcsx2"],
-      "rom_extensions": ["iso", "chd", "cso", "gz", "bin", "mdf"],
-      "launch_args": ["-batch", "--", "{rom_path}"],
+      "executable_fallbacks": [
+        "pcsx2-qt.exe",
+        "pcsx2"
+      ],
+      "rom_extensions": [
+        "iso",
+        "chd",
+        "cso",
+        "gz",
+        "bin",
+        "mdf"
+      ],
+      "launch_args": [
+        "-batch",
+        "--",
+        "{rom_path}"
+      ],
       "screenscraper_system_id": 58,
       "rawg_platform_id": 15,
       "libretro_system_name": "Sony - PlayStation 2",
@@ -78,12 +117,26 @@
       "repo": "dolphin-emu/dolphin",
       "api_base": "https://dolphin-emu.org/update/latest/beta",
       "asset_pattern": "(?i)dolphin-.*-x64\\.7z$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-x64.7z",
+      "latest_version": "2609b",
       "executable_name": "Dolphin.exe",
-      "executable_fallbacks": ["Dolphin.exe"],
-      "rom_extensions": ["rvz", "iso", "gcm", "gcz", "ciso", "wia", "dol"],
-      "launch_args": ["-b", "-e", "{rom_path}"],
+      "executable_fallbacks": [
+        "Dolphin.exe"
+      ],
+      "rom_extensions": [
+        "rvz",
+        "iso",
+        "gcm",
+        "gcz",
+        "ciso",
+        "wia",
+        "dol"
+      ],
+      "launch_args": [
+        "-b",
+        "-e",
+        "{rom_path}"
+      ],
       "screenscraper_system_id": 13,
       "rawg_platform_id": 105,
       "libretro_system_name": "Nintendo - GameCube",
@@ -103,9 +156,19 @@
       "download_url": null,
       "latest_version": null,
       "executable_name": "Ryujinx.exe",
-      "executable_fallbacks": ["Ryujinx.exe", "Ryujinx"],
-      "rom_extensions": ["nsp", "xci", "nca", "nro"],
-      "launch_args": ["{rom_path}"],
+      "executable_fallbacks": [
+        "Ryujinx.exe",
+        "Ryujinx"
+      ],
+      "rom_extensions": [
+        "nsp",
+        "xci",
+        "nca",
+        "nro"
+      ],
+      "launch_args": [
+        "{rom_path}"
+      ],
       "screenscraper_system_id": 225,
       "rawg_platform_id": 7,
       "libretro_system_name": "Nintendo - Nintendo Switch",
