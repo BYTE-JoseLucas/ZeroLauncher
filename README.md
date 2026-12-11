@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/images/banner.jpg" alt="ZeroLauncher — All your emulators. One clean hub." width="100%" />
+  <img src="docs/images/banner.webp" alt="ZeroLauncher — All your emulators. One clean hub." width="100%" />
 
   <br />
   <br />
@@ -16,38 +16,16 @@
     <img src="https://img.shields.io/badge/Emuladores-20%20Integrados-1a1d28?style=for-the-badge" alt="20 Emulators" />
     <img src="https://img.shields.io/badge/Stack-Tauri%20v2%20%2B%20Rust%20%2B%20React-1a1d28?style=for-the-badge" alt="Tauri v2" />
   </p>
+
+  <p>
+    <a href="#download-windows-x64">Download</a> •
+    <a href="#interface-unificada">Interface</a> •
+    <a href="#hub-100-portátil--20-emuladores">Emuladores</a> •
+    <a href="#controles-universais--modo-embutido">Controles</a> •
+    <a href="#estrutura-da-biblioteca-portátil">Estrutura Portátil</a> •
+    <a href="RELEASE_NOTES.md">Release Notes</a>
+  </p>
 </div>
-
----
-
-## Interface
-
-<div align="center">
-  <img src="docs/images/screenshot-library.png" alt="ZeroLauncher — Biblioteca Unificada em Lista" width="100%" />
-</div>
-
----
-
-## Destaques Visuais
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/images/feature-hub.jpg" alt="Hub 100% Portátil com 20 Emuladores" width="100%" />
-      <br />
-      <strong>Hub 100% Portátil (20 Emuladores)</strong>
-      <br />
-      <sub>Jogos, saves, mods, DLCs, updates, BIOS e capas em uma única pasta portátil.</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/images/feature-controllers.jpg" alt="Suporte Universal a Controles" width="100%" />
-      <br />
-      <strong>Controles Universais + Teste Interativo HD</strong>
-      <br />
-      <sub>PS5 DualSense, PS4 DualShock 4, Xbox, Switch Pro e Teclado/Mouse configurados automaticamente.</sub>
-    </td>
-  </tr>
-</table>
 
 ---
 
@@ -55,47 +33,73 @@
 
 Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLucas/ZeroLauncher/releases/latest)**:
 
-- **Instalador (`ZeroLauncher_0.2.0_x64-setup.exe`)** — instalação rápida no Windows com atalho no Menu Iniciar.
+- **Instalador Windows (`ZeroLauncher_0.2.0_x64-setup.exe`)** — instalação rápida com atalho no Menu Iniciar.
 - **Executável Portátil (`ZeroLauncher.exe`)** — basta baixar e executar sem instalação.
 
 ---
 
-## Recursos Principais
+## Interface Unificada
 
-- **Biblioteca 100% Portátil**: Jogos, saves, mods, BIOS/keys/firmware, emuladores, capas e metadados ficam concentrados em uma única pasta raiz (`zerolauncher-library.json`, `.emulators/`, `.metadata/`), pronta para pendrive, HD externo ou Google Drive.
-- **Listagem Moderna em Tabela + Ficha Técnica**: Miniaturas das capas, ordenação por qualquer coluna, filtro **Somente Favoritos**, densidade **Confortável / Compacta**, personalização de colunas, atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`) e painel lateral de **Ficha Técnica**.
-- **20 Emuladores Integrados (Tiers S, A e B)**: Instalação em 1 clique com download assíncrono, progresso ao vivo, extração `.zip`/`.7z`, notas (`/10`), prós/contras, pesquisa e filtros por Tier, marca e **Sem BIOS**.
-- **Modo Embutido de Jogos (Win32)**: Abre o jogo dentro da janela do ZeroLauncher com barra de controle (cronômetro, **Salvar**, **Carregar**, **Tela Cheia `F11`**, **Desacoplar** e confirmação para salvar antes de encerrar).
-- **Controles Universais com Visualizador Interativo HD**: Suporte a **PS5 DualSense**, **PS4 DualShock 4**, **Xbox**, **Nintendo Switch Pro** e **Teclado/Mouse**, com visualização ao vivo dos botões/analógicos pressionados e navegação pela biblioteca usando o controle.
-- **Mods, DLCs e Updates Organizados**: Pasta dedicada `<console>/mods/` conectada automaticamente ao emulador (incluindo `autoload_dirs` e `mods/contents/` no Ryujinx) + visualizador por jogo listando todos os **Updates**, **DLCs** e **Mods** instalados.
-- **Capas e Metadados Automáticos em Cascata**: Busca automática em múltiplas fontes (**ScreenScraper.fr → RAWG.io → Libretro Boxart/Titles → Wikipedia API**, sem precisar de API Key) trazendo capas, **Gênero (PT-BR)**, ano, estúdio e sinopse.
+<div align="center">
+  <img src="docs/images/screenshot-library.png" alt="ZeroLauncher — Interface da Biblioteca Unificada em Lista" width="100%" />
+</div>
+
+<br />
+
+- **Listagem Moderna em Tabela**: Miniaturas reais das capas, ordenação clicável por qualquer coluna (**Jogo**, **Plataforma**, **Emulador**, **Gênero**, **Jogado**, **Última Vez** e **Tamanho**), filtro **Somente Favoritos**, seletor de densidade **Confortável / Compacta**, personalização de colunas visíveis e atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`).
+- **Topo Limpo e Inteligente**: Exibe **Todos** e apenas os emuladores instalados na barra superior.
+- **Ficha Técnica & Menu de Ações (`•••`)**: Acesso em 1 clique à **Ficha Técnica** lateral (edição de metadados, **Capa Local**, **Auto Capa**, caminho da ROM e status de save portátil), às pastas dedicadas (**Games**, **Saves**, **Mods / DLCs**, **BIOS**, **Keys** e **Firmware**) e ao visualizador por jogo de **Mods, DLCs e Updates**.
+- **Capas e Gêneros Automáticos na Web**: Busca em cascata (**ScreenScraper.fr → RAWG.io → Libretro Boxart/Titles → Wikipedia API**, sem exigir API Key) trazendo capas, **Gênero em PT-BR**, ano, estúdio e sinopse.
 
 ---
 
-## Catálogo de Emuladores Suportados (20)
+## Hub 100% Portátil & 20 Emuladores
 
-| Tier | Emulador | Console(s) | Nota | BIOS / Keys / Firmware |
-| :---: | :--- | :--- | :---: | :--- |
-| **S** | **Dolphin** | GameCube & Wii | `9.9` | Não |
-| **S** | **PCSX2** | PlayStation 2 | `9.8` | BIOS (`ps2/bios/`) |
-| **S** | **DuckStation** | PlayStation 1 | `9.8` | BIOS (`ps1/bios/`) |
-| **S** | **PPSSPP** | PSP | `9.8` | Não |
-| **S** | **mGBA** | Game Boy / GBC / GBA | `9.7` | Não |
-| **S** | **Mesen** | NES / Multi-Retrô | `9.7` | Não |
-| **A** | **Snes9x** | Super Nintendo (SNES) | `9.4` | Não |
-| **A** | **Cemu** | Nintendo Wii U | `9.4` | Não |
-| **A** | **RPCS3** | PlayStation 3 | `9.3` | Firmware (`ps3/firmware/`) |
-| **A** | **melonDS** | Nintendo DS | `9.2` | Opcional (`nds/bios/`) |
-| **A** | **Azahar** | Nintendo 3DS | `9.1` | Não |
-| **A** | **Ryujinx (Ryubing)** | Nintendo Switch | `9.0` | Keys + Firmware (`switch/keys/`, `switch/firmware/`) |
-| **A** | **Flycast** | Sega Dreamcast | `9.0` | Não |
-| **A** | **RMG** | Nintendo 64 | `9.0` | Não |
-| **A** | **Ares** | Mega Drive / Multi-Sistema | `9.0` | Não |
-| **B** | **Eden** | Nintendo Switch (Alt) | `8.7` | Keys + Firmware (`switch_eden/keys/`, `switch_eden/firmware/`) |
-| **B** | **Xenia Canary** | Xbox 360 | `8.4` | Não |
-| **B** | **xemu** | Xbox Clássico | `8.2` | BIOS (`xbox/bios/`) |
-| **B** | **Vita3K** | PlayStation Vita | `7.9` | Firmware (`psvita/firmware/`) |
-| **B** | **shadPS4** | PlayStation 4 | `7.8` | Não |
+<div align="center">
+  <img src="docs/images/feature-hub.jpg" alt="ZeroLauncher — Hub 100% Portátil com 20 Emuladores, Mods, DLCs e Saves" width="88%" />
+</div>
+
+<br />
+
+Tudo fica concentrado na pasta da sua biblioteca (pronta para HD externo, pendrive ou Google Drive). O **Gerenciador de Emuladores** permite instalar e atualizar em 1 clique com pesquisa em tempo real, notas (`/10`), pontos positivos/negativos e filtros por **Tier (S/A/B)**, **Marca** e **Sem BIOS**.
+
+| Tier | Emulador | Console(s) | Nota | BIOS / Keys / Firmware | Mods / DLCs |
+| :---: | :--- | :--- | :---: | :--- | :---: |
+| **S** | **Dolphin** | GameCube & Wii | `9.9` | Não | `mods/` |
+| **S** | **PCSX2** | PlayStation 2 | `9.8` | BIOS (`ps2/bios/`) | — |
+| **S** | **DuckStation** | PlayStation 1 | `9.8` | BIOS (`ps1/bios/`) | — |
+| **S** | **PPSSPP** | PSP | `9.8` | Não | `mods/` |
+| **S** | **mGBA** | Game Boy / GBC / GBA | `9.7` | Não | — |
+| **S** | **Mesen** | NES / Multi-Retrô | `9.7` | Não | — |
+| **A** | **Snes9x** | Super Nintendo (SNES) | `9.4` | Não | — |
+| **A** | **Cemu** | Nintendo Wii U | `9.4` | Não | `mods/` |
+| **A** | **RPCS3** | PlayStation 3 | `9.3` | Firmware (`ps3/firmware/`) | `mods/` |
+| **A** | **melonDS** | Nintendo DS | `9.2` | Opcional (`nds/bios/`) | — |
+| **A** | **Azahar** | Nintendo 3DS | `9.1` | Não | `mods/` |
+| **A** | **Ryujinx (Ryubing)** | Nintendo Switch | `9.0` | Keys + Firmware (`switch/keys/`, `switch/firmware/`) | `mods/` *(autoload)* |
+| **A** | **Flycast** | Sega Dreamcast | `9.0` | Não | — |
+| **A** | **RMG** | Nintendo 64 | `9.0` | Não | — |
+| **A** | **Ares** | Mega Drive / Multi-Sistema | `9.0` | Não | — |
+| **B** | **Eden** | Nintendo Switch (Alt) | `8.7` | Keys + Firmware (`switch_eden/keys/`, `switch_eden/firmware/`) | `mods/` |
+| **B** | **Xenia Canary** | Xbox 360 | `8.4` | Não | — |
+| **B** | **xemu** | Xbox Clássico | `8.2` | BIOS (`xbox/bios/`) | — |
+| **B** | **Vita3K** | PlayStation Vita | `7.9` | Firmware (`psvita/firmware/`) | — |
+| **B** | **shadPS4** | PlayStation 4 | `7.8` | Não | — |
+
+---
+
+## Controles Universais & Modo Embutido
+
+<div align="center">
+  <img src="docs/images/feature-controllers.jpg" alt="ZeroLauncher — Suporte Universal a PS5 DualSense, PS4, Xbox, Switch Pro e Teclado" width="88%" />
+</div>
+
+<br />
+
+- **Plug & Play para Qualquer Controle**: Detecção automática de **PS5 DualSense** (Bluetooth/USB), **PS4 DualShock 4**, **Xbox**, **Nintendo Switch Pro** e **Teclado/Mouse**, com **visualizador interativo em alta resolução** que responde em tempo real a cada botão, gatilho (`L2`/`R2`) e analógico pressionado.
+- **Navegação Completa pelo Controle**: Navegue pela lista de jogos com o D-Pad/Analógico, troque de console com `L1`/`R1` e abra o jogo com `X`/`A`.
+- **Modo Embutido de Jogos (Win32)**: Os jogos abrem integrados dentro da janela do ZeroLauncher com barra de controle (cronômetro, **Salvar**, **Carregar**, **Tela Cheia `F11`**, **Desacoplar** e confirmação para salvar antes de encerrar).
+- **Saves Portáteis por Jogo**: Save States e saves de bateria ficam organizados em `<console>/saves/<nome-do-jogo>/` e são sincronizados automaticamente ao abrir o jogo em outro PC.
 
 ---
 
