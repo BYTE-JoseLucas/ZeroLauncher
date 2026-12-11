@@ -1,18 +1,53 @@
 <div align="center">
-  <img src="src/assets/logo.png" alt="ZeroLauncher Logo" width="112" height="112" />
-  <h1>ZeroLauncher</h1>
-  <p><strong>All your emulators. One clean hub.</strong></p>
+  <img src="docs/images/banner.jpg" alt="ZeroLauncher — All your emulators. One clean hub." width="100%" />
+
+  <br />
+  <br />
+
   <p>
     Gerenciador e launcher unificado de emuladores para Windows — leve, moderno e 100% portátil — construído com <strong>Tauri v2</strong>, <strong>React + TypeScript + Tailwind CSS</strong> e <strong>Rust</strong>.
   </p>
+
   <p>
     <a href="https://github.com/BYTE-JoseLucas/ZeroLauncher/releases/latest">
       <img src="https://img.shields.io/github/v/release/BYTE-JoseLucas/ZeroLauncher?style=for-the-badge&color=6d5dfc&label=Download" alt="Latest Release" />
     </a>
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-1a1d28?style=for-the-badge" alt="Windows x64" />
+    <img src="https://img.shields.io/badge/Emuladores-20%20Integrados-1a1d28?style=for-the-badge" alt="20 Emulators" />
     <img src="https://img.shields.io/badge/Stack-Tauri%20v2%20%2B%20Rust%20%2B%20React-1a1d28?style=for-the-badge" alt="Tauri v2" />
   </p>
 </div>
+
+---
+
+## Interface
+
+<div align="center">
+  <img src="docs/images/screenshot-library.png" alt="ZeroLauncher — Biblioteca Unificada em Lista" width="100%" />
+</div>
+
+---
+
+## Destaques Visuais
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/feature-hub.jpg" alt="Hub 100% Portátil com 20 Emuladores" width="100%" />
+      <br />
+      <strong>Hub 100% Portátil (20 Emuladores)</strong>
+      <br />
+      <sub>Jogos, saves, mods, DLCs, updates, BIOS e capas em uma única pasta portátil.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/feature-controllers.jpg" alt="Suporte Universal a Controles" width="100%" />
+      <br />
+      <strong>Controles Universais + Teste Interativo HD</strong>
+      <br />
+      <sub>PS5 DualSense, PS4 DualShock 4, Xbox, Switch Pro e Teclado/Mouse configurados automaticamente.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
