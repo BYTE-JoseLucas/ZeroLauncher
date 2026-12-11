@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-11T19:35:00Z",
+  "updated_at": "2026-12-11T22:53:55Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -137,8 +137,8 @@
       "repo": "hrydgard/ppsspp",
       "api_base": null,
       "asset_pattern": "(?i)PPSSPP-.*-Windows-x64\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/hrydgard/ppsspp/releases/download/v2.0/PPSSPP-v2.0-Windows-x64.zip",
+      "latest_version": "v2.0",
       "executable_name": "PPSSPPWindows64.exe",
       "executable_fallbacks": [
         "PPSSPPWindows64.exe",
@@ -174,8 +174,8 @@
       "repo": "mgba-emu/mgba",
       "api_base": null,
       "asset_pattern": "(?i)mGBA-.*-win64\\.7z$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/mgba-emu/mgba/releases/download/0.10.5/mGBA-0.10.5-win64.7z",
+      "latest_version": "0.10.5",
       "executable_name": "mGBA.exe",
       "executable_fallbacks": [
         "mGBA.exe",
@@ -211,8 +211,8 @@
       "repo": "SourMesen/Mesen2",
       "api_base": null,
       "asset_pattern": "(?i)Mesen_.*_Windows\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/SourMesen/Mesen2/releases/download/2.1.1/Mesen_2.1.1_Windows.zip",
+      "latest_version": "2.1.1",
       "executable_name": "Mesen.exe",
       "executable_fallbacks": [
         "Mesen.exe",
@@ -292,8 +292,8 @@
       "repo": "cemu-project/Cemu",
       "api_base": null,
       "asset_pattern": "(?i)cemu-.*-windows-x64\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/cemu-project/Cemu/releases/download/v2.6/cemu-2.6-windows-x64.zip",
+      "latest_version": "v2.6",
       "executable_name": "Cemu.exe",
       "executable_fallbacks": [
         "Cemu.exe",
@@ -329,8 +329,8 @@
       "repo": "RPCS3/rpcs3-binaries-win",
       "api_base": null,
       "asset_pattern": "(?i)rpcs3-.*_win64.*\\.7z$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/RPCS3/rpcs3-binaries-win/releases/download/build-fff0c96bf38d1ada075e524c4753a7f263c06449/rpcs3-v0.0.18-12817-fff0c96b_win64.7z",
+      "latest_version": "build-fff0c96bf38d1ada075e524c4753a7f263c06449",
       "executable_name": "rpcs3.exe",
       "executable_fallbacks": [
         "rpcs3.exe"
@@ -364,8 +364,8 @@
       "repo": "melonDS-emu/melonDS",
       "api_base": null,
       "asset_pattern": "(?i)melonDS-.*-windows-x86_64\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/melonDS-emu/melonDS/releases/download/1.1/melonDS-1.1-windows-x86_64.zip",
+      "latest_version": "1.1",
       "executable_name": "melonDS.exe",
       "executable_fallbacks": [
         "melonDS.exe",
@@ -400,8 +400,8 @@
       "repo": "azahar-emu/azahar",
       "api_base": null,
       "asset_pattern": "(?i)^azahar-windows-msvc-[0-9.]+\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/azahar-emu/azahar/releases/download/2127.1/azahar-windows-msvc-2127.1.zip",
+      "latest_version": "2127.1",
       "executable_name": "azahar.exe",
       "executable_fallbacks": [
         "azahar.exe",
@@ -474,8 +474,8 @@
       "repo": "flyinghead/flycast",
       "api_base": null,
       "asset_pattern": "(?i)flycast-win64-.*\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-win64-2.7.zip",
+      "latest_version": "v2.7",
       "executable_name": "flycast.exe",
       "executable_fallbacks": [
         "flycast.exe"
@@ -510,8 +510,8 @@
       "repo": "Rosalie241/RMG",
       "api_base": null,
       "asset_pattern": "(?i)RMG-Portable-Windows64-.*\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/Rosalie241/RMG/releases/download/v0.9.1/RMG-Portable-Windows64-v0.9.1.zip",
+      "latest_version": "v0.9.1",
       "executable_name": "RMG.exe",
       "executable_fallbacks": [
         "RMG.exe"
@@ -547,8 +547,8 @@
       "repo": "ares-emulator/ares",
       "api_base": null,
       "asset_pattern": "(?i)^ares-windows-x64\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/ares-emulator/ares/releases/download/nightly/ares-windows-x64.zip",
+      "latest_version": "nightly",
       "executable_name": "ares.exe",
       "executable_fallbacks": [
         "ares.exe"
@@ -624,8 +624,8 @@
       "repo": "xenia-canary/xenia-canary-releases",
       "api_base": null,
       "asset_pattern": "(?i)xenia_canary_windows\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/xenia-canary/xenia-canary-releases/releases/download/9369464/xenia_canary_windows.zip",
+      "latest_version": "9369464",
       "executable_name": "xenia_canary.exe",
       "executable_fallbacks": [
         "xenia_canary.exe",
@@ -659,8 +659,8 @@
       "repo": "xemu-project/xemu",
       "api_base": null,
       "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.140-11-g59ea2b3ea5-windows-x86_64.zip",
+      "latest_version": "pre-release",
       "executable_name": "xemu.exe",
       "executable_fallbacks": [
         "xemu.exe"
@@ -693,8 +693,8 @@
       "repo": "Vita3K/Vita3K",
       "api_base": null,
       "asset_pattern": "(?i)^windows-latest\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/Vita3K/Vita3K/releases/download/continuous/windows-latest.zip",
+      "latest_version": "continuous",
       "executable_name": "Vita3K.exe",
       "executable_fallbacks": [
         "Vita3K.exe",
@@ -728,8 +728,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": null,
-      "latest_version": null,
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-09-547a7f5494832680ed740ac4f77ca16f0c7d0ba7/shadps4-win64-sdl-2026-12-09-547a7f5.zip",
+      "latest_version": "Pre-release-shadPS4-2026-12-09-547a7f5494832680ed740ac4f77ca16f0c7d0ba7",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
