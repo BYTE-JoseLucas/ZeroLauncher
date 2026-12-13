@@ -32,7 +32,7 @@ hex = "0.4"
 walkdir = "2"
 urlencoding = "2"
 url = "2"
-getrandom = "0.2"
+getrandom = "0.4"
 log = "0.4"
 thiserror = "2"
 
