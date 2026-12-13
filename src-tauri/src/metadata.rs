@@ -96,8 +96,7 @@ async fn query_screenscraper(
     let jeu = json.get("response")?.get("jeu")?;
 
     let title = pick_localized_text(jeu.get("noms"), "region", &["br", "us", "wor", "eu", "ss"]);
-    let description =
-        pick_localized_text(jeu.get("synopsis"), "langue", &["pt", "br", "en", "es"]);
+    let description = pick_localized_text(jeu.get("synopsis"), "langue", &["pt", "br", "en", "es"]);
     let release_year = jeu
         .get("dates")
         .and_then(|d| d.as_array())
@@ -116,28 +115,31 @@ async fn query_screenscraper(
         .and_then(|arr| arr.first())
         .and_then(|first| pick_localized_text(first.get("noms"), "langue", &["pt", "en"]));
 
-    let cover_url = jeu.get("medias").and_then(|m| m.as_array()).and_then(|arr| {
-        for preferred_region in ["us", "wor", "br", "eu", "jp"] {
-            if let Some(found) = arr.iter().find(|media| {
-                media.get("type").and_then(|t| t.as_str()) == Some("box-2D")
-                    && media.get("region").and_then(|r| r.as_str()) == Some(preferred_region)
-            }) {
-                if let Some(u) = found.get("url").and_then(|u| u.as_str()) {
-                    return Some(u.to_string());
+    let cover_url = jeu
+        .get("medias")
+        .and_then(|m| m.as_array())
+        .and_then(|arr| {
+            for preferred_region in ["us", "wor", "br", "eu", "jp"] {
+                if let Some(found) = arr.iter().find(|media| {
+                    media.get("type").and_then(|t| t.as_str()) == Some("box-2D")
+                        && media.get("region").and_then(|r| r.as_str()) == Some(preferred_region)
+                }) {
+                    if let Some(u) = found.get("url").and_then(|u| u.as_str()) {
+                        return Some(u.to_string());
+                    }
                 }
             }
-        }
-        arr.iter()
-            .find(|media| {
-                matches!(
-                    media.get("type").and_then(|t| t.as_str()),
-                    Some("box-2D") | Some("box-3D") | Some("ss")
-                )
-            })
-            .and_then(|m| m.get("url"))
-            .and_then(|u| u.as_str())
-            .map(|s| s.to_string())
-    });
+            arr.iter()
+                .find(|media| {
+                    matches!(
+                        media.get("type").and_then(|t| t.as_str()),
+                        Some("box-2D") | Some("box-3D") | Some("ss")
+                    )
+                })
+                .and_then(|m| m.get("url"))
+                .and_then(|u| u.as_str())
+                .map(|s| s.to_string())
+        });
 
     Some(ScrapedMetadata {
         title,
@@ -297,21 +299,15 @@ fn strip_bracketed_tags(input: &str) -> String {
         match ch {
             '(' => paren_depth += 1,
             ')' => {
-                if paren_depth > 0 {
-                    paren_depth -= 1;
-                }
+                paren_depth = paren_depth.saturating_sub(1);
             }
             '[' => bracket_depth += 1,
             ']' => {
-                if bracket_depth > 0 {
-                    bracket_depth -= 1;
-                }
+                bracket_depth = bracket_depth.saturating_sub(1);
             }
             '{' => brace_depth += 1,
             '}' => {
-                if brace_depth > 0 {
-                    brace_depth -= 1;
-                }
+                brace_depth = brace_depth.saturating_sub(1);
             }
             _ => {
                 if paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
@@ -351,7 +347,10 @@ fn normalize_for_match(raw: &str) -> String {
     }
 
     let mut tokens: Vec<&str> = cleaned.split_whitespace().collect();
-    if matches!(tokens.first().copied(), Some("the") | Some("a") | Some("an")) {
+    if matches!(
+        tokens.first().copied(),
+        Some("the") | Some("a") | Some("an")
+    ) {
         tokens.remove(0);
     }
 
@@ -438,9 +437,7 @@ fn levenshtein_distance(a: &str, b: &str) -> usize {
         curr[0] = i + 1;
         for (j, &cb) in b_chars.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }
@@ -448,7 +445,11 @@ fn levenshtein_distance(a: &str, b: &str) -> usize {
     prev[m]
 }
 
-fn find_best_libretro_match(files: &[String], rom_filename: &str, clean_title: &str) -> Option<String> {
+fn find_best_libretro_match(
+    files: &[String],
+    rom_filename: &str,
+    clean_title: &str,
+) -> Option<String> {
     let stem = Path::new(rom_filename)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -474,7 +475,7 @@ fn find_best_libretro_match(files: &[String], rom_filename: &str, clean_title: &
             || (!stem_norm.is_empty() && cand_norm == stem_norm)
         {
             let score = boxart_quality_score(file);
-            if exact_norm_best.map_or(true, |(best_score, _)| score > best_score) {
+            if exact_norm_best.is_none_or(|(best_score, _)| score > best_score) {
                 exact_norm_best = Some((score, file));
             }
         }
@@ -534,7 +535,7 @@ fn find_best_libretro_match(files: &[String], rom_filename: &str, clean_title: &
         }
 
         if let Some(score) = match_score {
-            if fuzzy_best.map_or(true, |(best_score, _)| score > best_score) {
+            if fuzzy_best.is_none_or(|(best_score, _)| score > best_score) {
                 fuzzy_best = Some((score, file));
             }
         }
@@ -670,7 +671,8 @@ fn wikipedia_title_score(query_title: &str, wiki_title: &str) -> i32 {
         return 850;
     }
 
-    let is_stopword = |w: &str| matches!(w, "of" | "the" | "and" | "in" | "to" | "for" | "on" | "at");
+    let is_stopword =
+        |w: &str| matches!(w, "of" | "the" | "and" | "in" | "to" | "for" | "on" | "at");
     let q_words: Vec<&str> = q_norm
         .split_whitespace()
         .filter(|w| w.len() >= 2 && !is_stopword(w))
@@ -881,10 +883,7 @@ fn classify_genre_from_text(text: &str) -> Option<String> {
             ],
             "Plataforma",
         ),
-        (
-            &["action-adventure", "action adventure"],
-            "Ação e Aventura",
-        ),
+        (&["action-adventure", "action adventure"], "Ação e Aventura"),
         (
             &["party video game", "party game", "party games", "minigame"],
             "Party",
@@ -959,10 +958,7 @@ fn classify_genre_from_text(text: &str) -> Option<String> {
             ],
             "Aventura",
         ),
-        (
-            &["action video game", "action game", "arcade game"],
-            "Ação",
-        ),
+        (&["action video game", "action game", "arcade game"], "Ação"),
     ];
 
     for (patterns, label) in rules {
@@ -1079,10 +1075,14 @@ async fn query_wikipedia_metadata(
             .filter_map(|p| {
                 let page_title = p.get("title").and_then(|t| t.as_str()).unwrap_or("");
                 let score = wikipedia_title_score(&game.clean_title, page_title);
-                if score > 0 { Some((score, p)) } else { None }
+                if score > 0 {
+                    Some((score, p))
+                } else {
+                    None
+                }
             })
             .collect();
-        pages.sort_by(|a, b| b.0.cmp(&a.0));
+        pages.sort_by_key(|p| std::cmp::Reverse(p.0));
 
         for (_, page) in pages {
             let extract_str = page
@@ -1418,6 +1418,7 @@ fn merge_scraped_result(
 /// Multi-source cover & metadata cascade:
 /// Tries configured primary providers first, then Libretro Boxart -> Libretro Titles/Satellaview -> Wikipedia.
 /// Importantly, if a source returns a URL that fails to download, it automatically continues to the next source!
+#[allow(clippy::too_many_arguments)]
 async fn scrape_and_download_cascade(
     client: &reqwest::Client,
     workspace: &Path,
@@ -1437,7 +1438,9 @@ async fn scrape_and_download_cascade(
         if let Some(meta) = query_screenscraper(client, game, emu, settings).await {
             let cov = if need_cover {
                 if let Some(ref u) = meta.cover_url {
-                    download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                    download_cover_to_cache(client, workspace, &game.id, u)
+                        .await
+                        .ok()
                 } else {
                     None
                 }
@@ -1455,7 +1458,9 @@ async fn scrape_and_download_cascade(
         if let Some(meta) = query_rawg(client, game, emu, settings).await {
             let cov = if need_cover && downloaded_cover.is_none() {
                 if let Some(ref u) = meta.cover_url {
-                    download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                    download_cover_to_cache(client, workspace, &game.id, u)
+                        .await
+                        .ok()
                 } else {
                     None
                 }
@@ -1470,7 +1475,9 @@ async fn scrape_and_download_cascade(
     if need_cover && downloaded_cover.is_none() {
         if let Some(meta) = query_libretro_boxart(client, game, emu, libretro_boxart_index).await {
             let cov = if let Some(ref u) = meta.cover_url {
-                download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                download_cover_to_cache(client, workspace, &game.id, u)
+                    .await
+                    .ok()
             } else {
                 None
             };
@@ -1493,7 +1500,9 @@ async fn scrape_and_download_cascade(
         .await
         {
             let cov = if let Some(ref u) = meta.cover_url {
-                download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                download_cover_to_cache(client, workspace, &game.id, u)
+                    .await
+                    .ok()
             } else {
                 None
             };
@@ -1515,7 +1524,9 @@ async fn scrape_and_download_cascade(
         {
             let cov = if still_needs_cover {
                 if let Some(ref u) = meta.cover_url {
-                    download_cover_to_cache(client, workspace, &game.id, u).await.ok()
+                    download_cover_to_cache(client, workspace, &game.id, u)
+                        .await
+                        .ok()
                 } else {
                     None
                 }
@@ -1972,7 +1983,10 @@ mod tests {
 
     #[test]
     fn test_wikipedia_relevance_and_url_ext() {
-        assert!(is_wikipedia_title_relevant("Super Mario Odyssey", "Super Mario Odyssey"));
+        assert!(is_wikipedia_title_relevant(
+            "Super Mario Odyssey",
+            "Super Mario Odyssey"
+        ));
         assert!(is_wikipedia_title_relevant(
             "Mario Kart 8 Deluxe",
             "Mario Kart 8"
@@ -1989,7 +2003,10 @@ mod tests {
             "The Legend of Zelda - Echoes of Wisdom",
             "The Legend of Zelda: Echoes of Wisdom"
         ));
-        assert!(!is_wikipedia_title_relevant("Street Fighter 5", "List of fighting games"));
+        assert!(!is_wikipedia_title_relevant(
+            "Street Fighter 5",
+            "List of fighting games"
+        ));
         assert_eq!(
             url_extension_without_query("https://upload.wikimedia.org/foo/Cover.png?utm_source=en"),
             "png"
@@ -2037,7 +2054,8 @@ mod tests {
         let mk8 = "Mario Kart 8 Deluxe is a kart racing video game developed by Nintendo EPD.";
         assert_eq!(classify_genre_from_text(mk8).as_deref(), Some("Corrida"));
 
-        let chrono = "Chrono Trigger is a 1995 role-playing video game developed and published by Square.";
+        let chrono =
+            "Chrono Trigger is a 1995 role-playing video game developed and published by Square.";
         assert_eq!(classify_genre_from_text(chrono).as_deref(), Some("RPG"));
     }
 }

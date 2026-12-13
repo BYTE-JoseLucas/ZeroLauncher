@@ -14,7 +14,7 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
@@ -130,8 +130,9 @@ impl SunshineManager {
             return Ok(pid);
         }
 
-        let (exe_path, mode) = find_sunshine_executable(workspace)
-            .ok_or_else(|| "Sunshine não está instalado. Clique em 'Instalar Sunshine' primeiro.".to_string())?;
+        let (exe_path, mode) = find_sunshine_executable(workspace).ok_or_else(|| {
+            "Sunshine não está instalado. Clique em 'Instalar Sunshine' primeiro.".to_string()
+        })?;
 
         // Ensure config files, logo, apps.json, and API credentials exist before boot
         let effective_settings = ensure_sunshine_config_files(workspace, settings)?;
@@ -229,7 +230,8 @@ fn generate_api_password(workspace: &Path) -> String {
 
 #[cfg(windows)]
 fn system32_binary(name: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    let root =
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
     PathBuf::from(root).join("System32").join(name)
 }
 
@@ -295,7 +297,11 @@ pub fn find_sunshine_executable(workspace: &Path) -> Option<(PathBuf, String)> {
             PathBuf::from(r"C:\Program Files (x86)\Sunshine\sunshine.exe"),
         ];
         if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
-            system_candidates.push(PathBuf::from(local_app).join("Sunshine").join("sunshine.exe"));
+            system_candidates.push(
+                PathBuf::from(local_app)
+                    .join("Sunshine")
+                    .join("sunshine.exe"),
+            );
         }
         for cand in system_candidates {
             if cand.is_file() {
@@ -343,11 +349,14 @@ pub fn detect_tailscale_ip() -> Option<String> {
         ipcfg.creation_flags(CREATE_NO_WINDOW);
         if let Ok(out) = ipcfg.output() {
             let text = String::from_utf8_lossy(&out.stdout);
-            if let Ok(re) = Regex::new(r"\b(100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b") {
-                if let Some(caps) = re.captures(&text) {
-                    if let Some(m) = caps.get(1) {
-                        return Some(m.as_str().to_string());
-                    }
+            static RE_TS: OnceLock<Regex> = OnceLock::new();
+            let re = RE_TS.get_or_init(|| {
+                Regex::new(r"\b(100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b")
+                    .expect("valid regex")
+            });
+            if let Some(caps) = re.captures(&text) {
+                if let Some(m) = caps.get(1) {
+                    return Some(m.as_str().to_string());
                 }
             }
         }
@@ -379,10 +388,7 @@ pub fn detect_vigembus_installed() -> bool {
 }
 
 /// Upserts key = value entries inside `sunshine.conf` (flat key-value syntax, preserving user comments).
-pub fn upsert_sunshine_conf(
-    existing: &str,
-    entries: &[(&str, Option<String>)],
-) -> String {
+pub fn upsert_sunshine_conf(existing: &str, entries: &[(&str, Option<String>)]) -> String {
     let mut lines: Vec<String> = existing
         .lines()
         .map(|l| l.trim_end_matches('\r').to_string())
@@ -545,17 +551,17 @@ fn apply_sunshine_credentials(
         .map_err(|e| format!("Erro ao configurar credenciais do Sunshine: {}", e))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Falha ao aplicar credenciais do Sunshine: {}", stderr.trim()));
+        return Err(format!(
+            "Falha ao aplicar credenciais do Sunshine: {}",
+            stderr.trim()
+        ));
     }
     Ok(())
 }
 
 /// Regenerates `apps.json` with ZeroLauncher, Desktop, and (optionally) all favorited games
 /// while preserving any manual custom apps added by the user.
-pub fn sync_sunshine_apps_json(
-    workspace: &Path,
-    include_favorites: bool,
-) -> Result<usize, String> {
+pub fn sync_sunshine_apps_json(workspace: &Path, include_favorites: bool) -> Result<usize, String> {
     let cfg_dir = sunshine_config_dir(workspace);
     fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
     let logo_path = cfg_dir.join("zerolauncher-logo.png");
@@ -568,7 +574,9 @@ pub fn sync_sunshine_apps_json(
     let existing_json: serde_json::Value = fs::read_to_string(&apps_path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_else(|| serde_json::json!({ "env": { "PATH": "$(PATH):$(HOME)/.local/bin" }, "apps": [] }));
+        .unwrap_or_else(
+            || serde_json::json!({ "env": { "PATH": "$(PATH):$(HOME)/.local/bin" }, "apps": [] }),
+        );
 
     let env_obj = existing_json
         .get("env")
@@ -584,7 +592,10 @@ pub fn sync_sunshine_apps_json(
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            if !is_zl && !name.eq_ignore_ascii_case("ZeroLauncher") && !name.eq_ignore_ascii_case("Desktop") {
+            if !is_zl
+                && !name.eq_ignore_ascii_case("ZeroLauncher")
+                && !name.eq_ignore_ascii_case("Desktop")
+            {
                 custom_user_apps.push(item.clone());
             }
         }
@@ -626,7 +637,7 @@ pub fn sync_sunshine_apps_json(
     if include_favorites {
         if let (Ok(cache), Ok(cat)) = (load_library_cache(workspace), load_embedded_catalog()) {
             let mut favs: Vec<_> = cache.games.into_iter().filter(|g| g.favorite).collect();
-            favs.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+            favs.sort_by_key(|a| a.title.to_lowercase());
             for game in favs {
                 let Some(entry) = cat.emulators.iter().find(|e| e.id == game.console_id) else {
                     continue;
@@ -776,8 +787,8 @@ fn emit_progress(
 fn extract_zip_preserving_config(archive_path: &Path, dest_dir: &Path) -> Result<(), String> {
     let file = File::open(archive_path)
         .map_err(|e| format!("Erro ao abrir arquivo ZIP do Sunshine: {}", e))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| format!("ZIP do Sunshine inválido: {}", e))?;
+    let mut archive =
+        zip::ZipArchive::new(file).map_err(|e| format!("ZIP do Sunshine inválido: {}", e))?;
 
     let temp_extract = dest_dir.join(".extract_tmp");
     if temp_extract.exists() {
@@ -890,7 +901,10 @@ pub async fn install_portable_sunshine(
         .await
         .map_err(|e| format!("Erro ao interpretar resposta do GitHub: {}", e))?;
 
-    let pattern = Regex::new(r"(?i)sunshine-windows-(amd64|x64)-(lite|portable)\.zip$").unwrap();
+    static RE_WIN_ZIP: OnceLock<Regex> = OnceLock::new();
+    let pattern = RE_WIN_ZIP.get_or_init(|| {
+        Regex::new(r"(?i)sunshine-windows-(amd64|x64)-(lite|portable)\.zip$").expect("valid regex")
+    });
     let asset = release
         .assets
         .iter()
@@ -898,11 +912,14 @@ pub async fn install_portable_sunshine(
         .or_else(|| {
             release.assets.iter().find(|a| {
                 let l = a.name.to_lowercase();
-                l.contains("windows") && (l.contains("amd64") || l.contains("x64")) && l.ends_with(".zip")
+                l.contains("windows")
+                    && (l.contains("amd64") || l.contains("x64"))
+                    && l.ends_with(".zip")
             })
         })
         .ok_or_else(|| {
-            "Pacote portátil Windows x64 (.zip) do Sunshine não encontrado na release mais recente.".to_string()
+            "Pacote portátil Windows x64 (.zip) do Sunshine não encontrado na release mais recente."
+                .to_string()
         })?;
 
     let version = release
@@ -1030,7 +1047,10 @@ pub async fn pair_moonlight_pin(
     let settings = load_sunshine_settings(workspace);
     let web_port = settings.port.saturating_add(1);
     if !is_local_port_open(web_port) {
-        return Err("O servidor Sunshine está desligado. Ligue o servidor antes de digitar o PIN.".to_string());
+        return Err(
+            "O servidor Sunshine está desligado. Ligue o servidor antes de digitar o PIN."
+                .to_string(),
+        );
     }
 
     let device_name = client_name
@@ -1142,7 +1162,10 @@ pub async fn unpair_moonlight_client(workspace: &Path, uuid: &str) -> Result<(),
         .map_err(|e| format!("Erro ao remover dispositivo: {}", e))?;
 
     if !resp.status().is_success() {
-        return Err(format!("Falha ao desparear dispositivo (HTTP {}).", resp.status()));
+        return Err(format!(
+            "Falha ao desparear dispositivo (HTTP {}).",
+            resp.status()
+        ));
     }
     Ok(())
 }
@@ -1195,7 +1218,10 @@ pub async fn download_and_launch_vigembus(
             resp.status()
         ));
     }
-    if resp.content_length().is_some_and(|len| len > MAX_VIGEM_BYTES) {
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_VIGEM_BYTES)
+    {
         return Err("Instalador ViGEmBus excedeu o tamanho máximo permitido.".to_string());
     }
 
@@ -1283,9 +1309,15 @@ mod tests {
         let apps_raw = fs::read_to_string(sunshine_apps_path(&tmp)).unwrap();
         let apps_json: serde_json::Value = serde_json::from_str(&apps_raw).unwrap();
         let apps = apps_json.get("apps").unwrap().as_array().unwrap();
-        assert!(apps.iter().any(|a| a.get("name").and_then(|v| v.as_str()) == Some("ZeroLauncher")));
-        assert!(apps.iter().any(|a| a.get("name").and_then(|v| v.as_str()) == Some("Desktop")));
-        assert!(sunshine_config_dir(&tmp).join("zerolauncher-logo.png").is_file());
+        assert!(apps
+            .iter()
+            .any(|a| a.get("name").and_then(|v| v.as_str()) == Some("ZeroLauncher")));
+        assert!(apps
+            .iter()
+            .any(|a| a.get("name").and_then(|v| v.as_str()) == Some("Desktop")));
+        assert!(sunshine_config_dir(&tmp)
+            .join("zerolauncher-logo.png")
+            .is_file());
 
         let _ = fs::remove_dir_all(&tmp);
     }

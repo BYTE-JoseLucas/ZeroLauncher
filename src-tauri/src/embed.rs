@@ -87,7 +87,10 @@ impl EmbedManager {
     pub fn focus_active(&self) -> Result<(), String> {
         #[cfg(windows)]
         {
-            let guard = self.active.lock().map_err(|_| "Estado interno bloqueado.".to_string())?;
+            let guard = self
+                .active
+                .lock()
+                .map_err(|_| "Estado interno bloqueado.".to_string())?;
             if let Some(ref rec) = *guard {
                 if rec.emu_hwnd != 0 && !rec.detached {
                     win32::focus_window(rec.emu_hwnd);
@@ -102,7 +105,16 @@ impl EmbedManager {
     pub fn save_active_game(&self) -> Result<GameSaveInfo, String> {
         #[cfg(windows)]
         {
-            let (emu_hwnd, workspace, console_id, game_id, game_title, rom_filename, started_instant, recorded_seconds) = {
+            let (
+                emu_hwnd,
+                workspace,
+                console_id,
+                game_id,
+                game_title,
+                rom_filename,
+                started_instant,
+                recorded_seconds,
+            ) = {
                 let guard = self
                     .active
                     .lock()
@@ -174,7 +186,9 @@ impl EmbedManager {
             let _ = saves::restore_game_saves_to_emulator(&workspace, &console_id, &rom_filename);
             if emu_hwnd != 0 {
                 if !win32::trigger_load_state_hotkey(emu_hwnd, &console_id) {
-                    return Ok("Este console usa o menu de save interno do próprio jogo.".to_string());
+                    return Ok(
+                        "Este console usa o menu de save interno do próprio jogo.".to_string()
+                    );
                 }
                 std::thread::sleep(Duration::from_millis(120));
                 win32::focus_window(emu_hwnd);
@@ -482,6 +496,7 @@ impl EmbedManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn start_embedded_session(
         &self,
         app: &AppHandle,
@@ -684,10 +699,7 @@ impl EmbedManager {
                     let exited = matches!(child.try_wait(), Ok(Some(_)))
                         || !win32::is_window_valid(found_hwnd);
                     if exited {
-                        let popped = active_arc
-                            .lock()
-                            .ok()
-                            .and_then(|mut g| g.take());
+                        let popped = active_arc.lock().ok().and_then(|mut g| g.take());
                         let was_fs = popped.as_ref().map(|r| r.fullscreen).unwrap_or(false);
                         if let Some(rec) = popped {
                             saves::sync_emulator_saves_after_session(
@@ -786,13 +798,12 @@ mod win32 {
         BringWindowToTop, DrawMenuBar, EnumWindows, GetClassNameW, GetClientRect,
         GetForegroundWindow, GetMenu, GetWindow, GetWindowLongPtrW, GetWindowRect,
         GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
-        SetForegroundWindow, SetMenu, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-        GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW,
-        SW_SHOWNOACTIVATE, WM_CLOSE, WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME,
-        WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
-        WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-        WS_THICKFRAME, WS_VISIBLE,
+        SetForegroundWindow, SetMenu, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_HWNDPARENT,
+        GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, WM_CLOSE, WS_BORDER,
+        WS_CAPTION, WS_CHILD, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+        WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+        WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
 
     pub struct SavedWindowState {
@@ -866,7 +877,10 @@ mod win32 {
             best_area: 0,
         };
         unsafe {
-            EnumWindows(Some(enum_windows_proc), &mut search as *mut EnumSearch as LPARAM);
+            EnumWindows(
+                Some(enum_windows_proc),
+                &mut search as *mut EnumSearch as LPARAM,
+            );
         }
         if search.best_hwnd != 0 {
             Some(search.best_hwnd)
@@ -913,7 +927,11 @@ mod win32 {
     /// Converts the emulator window into a borderless owned overlay (`GWLP_HWNDPARENT = main_hwnd`)
     /// rather than cross-process `SetParent`. This keeps D3D/Vulkan/OpenGL swapchains working cleanly
     /// and renders strictly ABOVE WebView2 DirectComposition while sharing Z-order and taskbar state.
-    pub fn attach_window(main_hwnd: isize, emu_hwnd: isize, top_bar_css_px: f64) -> SavedWindowState {
+    pub fn attach_window(
+        main_hwnd: isize,
+        emu_hwnd: isize,
+        top_bar_css_px: f64,
+    ) -> SavedWindowState {
         unsafe {
             let mut rect = RECT {
                 left: 100,

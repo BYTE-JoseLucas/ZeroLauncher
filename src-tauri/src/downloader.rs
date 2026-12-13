@@ -334,8 +334,7 @@ fn emit_progress(
 }
 
 fn extract_zip_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
-    let file = File::open(archive_path)
-        .map_err(|e| format!("Erro ao abrir arquivo ZIP: {}", e))?;
+    let file = File::open(archive_path).map_err(|e| format!("Erro ao abrir arquivo ZIP: {}", e))?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| format!("Arquivo ZIP inválido ou corrompido: {}", e))?;
 
@@ -395,13 +394,8 @@ fn copy_dir_overlay(src: &Path, dst: &Path) -> Result<(), String> {
         if src_path.is_dir() {
             copy_dir_overlay(&src_path, &dst_path)?;
         } else {
-            fs::copy(&src_path, &dst_path).map_err(|e| {
-                format!(
-                    "Erro ao instalar arquivo '{}': {}",
-                    dst_path.display(),
-                    e
-                )
-            })?;
+            fs::copy(&src_path, &dst_path)
+                .map_err(|e| format!("Erro ao instalar arquivo '{}': {}", dst_path.display(), e))?;
         }
     }
     Ok(())
@@ -420,10 +414,7 @@ fn unwrap_single_root_dir(dir: &Path) -> PathBuf {
 
 /// Finds the emulator executable inside `emu_dir`, checking the exact expected name
 /// first and then falling back to substring matches so upstream renames don't break launching.
-pub fn find_emulator_executable(
-    emu_dir: &Path,
-    entry: &EmulatorCatalogEntry,
-) -> Option<PathBuf> {
+pub fn find_emulator_executable(emu_dir: &Path, entry: &EmulatorCatalogEntry) -> Option<PathBuf> {
     if !emu_dir.is_dir() {
         return None;
     }
@@ -631,8 +622,11 @@ pub async fn install_or_update_emulator(
     // Configure portable.txt / .ini / Directory Junctions
     configure_emulator_saves(workspace, &entry.id, &emu_dir)?;
 
-    let exe_rel = find_emulator_executable(&emu_dir, entry)
-        .and_then(|p| p.strip_prefix(workspace).ok().map(|r| r.to_string_lossy().to_string()));
+    let exe_rel = find_emulator_executable(&emu_dir, entry).and_then(|p| {
+        p.strip_prefix(workspace)
+            .ok()
+            .map(|r| r.to_string_lossy().to_string())
+    });
 
     let info = InstalledEmulatorInfo {
         id: entry.id.clone(),
@@ -656,7 +650,10 @@ pub async fn install_or_update_emulator(
         downloaded,
         total_bytes,
         100.0,
-        &format!("{} ({}) instalado e configurado!", entry.name, resolved.version),
+        &format!(
+            "{} ({}) instalado e configurado!",
+            entry.name, resolved.version
+        ),
     );
 
     Ok(info)
@@ -748,10 +745,7 @@ mod tests {
             sanitize_archive_filename("https://example.com/a/b/snes9x-1.63.zip?dl=1"),
             "snes9x-1.63.zip"
         );
-        assert_eq!(
-            sanitize_archive_filename("../../../evil.exe"),
-            "evil.exe"
-        );
+        assert_eq!(sanitize_archive_filename("../../../evil.exe"), "evil.exe");
         assert_eq!(sanitize_archive_filename(".."), "emulator.zip");
         assert_eq!(sanitize_archive_filename(""), "emulator.zip");
     }

@@ -39,8 +39,7 @@ impl ActiveWorkspace {
 
 fn validate_external_http_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    let parsed = url::Url::parse(trimmed)
-        .map_err(|_| "URL externa inválida.".to_string())?;
+    let parsed = url::Url::parse(trimmed).map_err(|_| "URL externa inválida.".to_string())?;
     match parsed.scheme() {
         "https" | "http" => Ok(parsed.to_string()),
         scheme => Err(format!(
@@ -52,7 +51,8 @@ fn validate_external_http_url(raw: &str) -> Result<String, String> {
 
 #[cfg(windows)]
 fn system_windows_binary(relative: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    let root =
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
     PathBuf::from(root).join(relative)
 }
 
@@ -142,9 +142,13 @@ async fn get_emulators_status(
 
         list.push(EmulatorStatus {
             installed,
-            installed_version: manifest_info
-                .map(|i| i.version.clone())
-                .or_else(|| if installed { Some("local".to_string()) } else { None }),
+            installed_version: manifest_info.map(|i| i.version.clone()).or_else(|| {
+                if installed {
+                    Some("local".to_string())
+                } else {
+                    None
+                }
+            }),
             executable_found: exe_path.is_some(),
             executable_path: exe_path.map(|p| p.to_string_lossy().to_string()),
             games_dir: games_dir.to_string_lossy().to_string(),
@@ -178,16 +182,16 @@ async fn check_emulator_update(
     let ws = PathBuf::from(&workspace_path);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &emulator_id)?;
-    let installed_ver = workspace::load_manifest(&ws)
-        .ok()
-        .and_then(|m| m.installed_emulators.get(&emulator_id).map(|i| i.version.clone()));
+    let installed_ver = workspace::load_manifest(&ws).ok().and_then(|m| {
+        m.installed_emulators
+            .get(&emulator_id)
+            .map(|i| i.version.clone())
+    });
 
-    Ok(downloader::check_emulator_update(
-        entry,
-        installed_ver.as_deref(),
-        github_token.as_deref(),
+    Ok(
+        downloader::check_emulator_update(entry, installed_ver.as_deref(), github_token.as_deref())
+            .await,
     )
-    .await)
 }
 
 #[tauri::command]
@@ -237,6 +241,7 @@ async fn scan_games(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn launch_game(
     app: AppHandle,
     embed_mgr: State<'_, EmbedManager>,
@@ -297,9 +302,7 @@ fn stop_embedded_game(app: AppHandle, embed_mgr: State<'_, EmbedManager>) -> Res
 }
 
 #[tauri::command]
-async fn save_embedded_game(
-    embed_mgr: State<'_, EmbedManager>,
-) -> Result<GameSaveInfo, String> {
+async fn save_embedded_game(embed_mgr: State<'_, EmbedManager>) -> Result<GameSaveInfo, String> {
     embed_mgr.save_active_game()
 }
 
@@ -476,7 +479,10 @@ fn open_path_in_explorer(
         .ok_or_else(|| "Nenhuma biblioteca ativa carregada.".to_string())?;
     let target = PathBuf::from(&path);
     if !workspace::is_path_within_workspace(&ws, &target) {
-        return Err("Acesso negado: o caminho precisa estar dentro da pasta da biblioteca ativa.".to_string());
+        return Err(
+            "Acesso negado: o caminho precisa estar dentro da pasta da biblioteca ativa."
+                .to_string(),
+        );
     }
     if !target.exists() {
         // If user clicks a managed folder inside the workspace before it exists on disk, create it cleanly
@@ -580,7 +586,9 @@ async fn pair_sunshine_pin(
 }
 
 #[tauri::command]
-async fn list_sunshine_clients(workspace_path: String) -> Result<Vec<SunshinePairedClient>, String> {
+async fn list_sunshine_clients(
+    workspace_path: String,
+) -> Result<Vec<SunshinePairedClient>, String> {
     let ws = PathBuf::from(&workspace_path);
     sunshine::list_paired_clients(&ws).await
 }

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,7 +76,11 @@ fn emulator_save_search_dirs(workspace: &Path, console_id: &str) -> Vec<PathBuf>
         ],
         "switch" => vec![
             saves_root.join("user_save"),
-            emu_dir.join("portable").join("bis").join("user").join("save"),
+            emu_dir
+                .join("portable")
+                .join("bis")
+                .join("user")
+                .join("save"),
         ],
         "switch_eden" => vec![
             saves_root.join("user_save"),
@@ -96,7 +101,11 @@ fn emulator_save_search_dirs(workspace: &Path, console_id: &str) -> Vec<PathBuf>
         ],
         "wiiu" => vec![
             saves_root.join("usr_save"),
-            emu_dir.join("portable").join("mlc01").join("usr").join("save"),
+            emu_dir
+                .join("portable")
+                .join("mlc01")
+                .join("usr")
+                .join("save"),
         ],
         "ps3" => vec![
             saves_root.join("savedata"),
@@ -202,7 +211,7 @@ pub fn snapshot_game_saves(
                     .and_then(|m| m.modified())
                     .ok()
                     .and_then(|t| t.elapsed().ok())
-                    .map_or(false, |age| age.as_secs() <= 15);
+                    .is_some_and(|age| age.as_secs() <= 15);
 
             if !matches_rom && !is_recent_state {
                 continue;
@@ -310,11 +319,7 @@ pub fn restore_game_saves_to_emulator(
 }
 
 /// Inspects whether a game currently has portable saves or save states stored in the library.
-pub fn get_game_save_info(
-    workspace: &Path,
-    console_id: &str,
-    rom_filename: &str,
-) -> GameSaveInfo {
+pub fn get_game_save_info(workspace: &Path, console_id: &str, rom_filename: &str) -> GameSaveInfo {
     let stem = Path::new(rom_filename)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -409,10 +414,11 @@ fn is_user_system_file(path: &Path) -> bool {
         return false;
     };
     let lower = name.to_lowercase();
-    if lower.starts_with('.') || lower == "leia-me.txt" || lower == "readme.txt" || lower == "desktop.ini" || lower == "thumbs.db" {
-        return false;
-    }
-    true
+    !(lower.starts_with('.')
+        || lower == "leia-me.txt"
+        || lower == "readme.txt"
+        || lower == "desktop.ini"
+        || lower == "thumbs.db")
 }
 
 /// Synchronizes Switch `.keys` files (`prod.keys`, `title.keys`) bidirectionally between
@@ -596,7 +602,9 @@ pub fn inspect_console_system_files(
                                 let p = entry.path();
                                 if p.is_file()
                                     && p.file_name()
-                                        .map(|n| n.to_string_lossy().to_lowercase().ends_with(".keys"))
+                                        .map(|n| {
+                                            n.to_string_lossy().to_lowercase().ends_with(".keys")
+                                        })
                                         .unwrap_or(false)
                                 {
                                     let _ = fs::copy(&p, eden_keys.join(entry.file_name()));
@@ -802,17 +810,17 @@ fn filesystem_supports_junctions(parent_dir: &Path, target_path: &Path) -> bool 
 /// filesystem that does not support junctions (e.g., Google Drive `G:\`, exFAT, FAT32),
 /// in which case existing files are preserved intact and synced bidirectionally.
 pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result<bool, String> {
-    fs::create_dir_all(target_path)
-        .map_err(|e| format!("Erro ao criar pasta alvo '{}': {}", target_path.display(), e))?;
+    fs::create_dir_all(target_path).map_err(|e| {
+        format!(
+            "Erro ao criar pasta alvo '{}': {}",
+            target_path.display(),
+            e
+        )
+    })?;
 
     if let Some(parent) = link_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            format!(
-                "Erro ao criar pasta pai '{}': {}",
-                parent.display(),
-                e
-            )
-        })?;
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Erro ao criar pasta pai '{}': {}", parent.display(), e))?;
     }
 
     #[cfg(windows)]
@@ -858,7 +866,7 @@ pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result
         }
 
         match junction::create(target_path, link_path) {
-            Ok(()) => return Ok(true),
+            Ok(()) => Ok(true),
             Err(err) => {
                 let _ = fs::create_dir_all(link_path);
                 sync_dir_bidirectional(link_path, target_path);
@@ -868,7 +876,7 @@ pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result
                     target_path.display(),
                     err
                 );
-                return Ok(false);
+                Ok(false)
             }
         }
     }
@@ -934,7 +942,9 @@ fn upsert_toml_entries(
                 }
                 if let Some((k, _)) = trimmed.split_once('=') {
                     let k_trim = k.trim();
-                    if let Some(pos) = pending.iter().position(|(pk, _)| pk.eq_ignore_ascii_case(k_trim))
+                    if let Some(pos) = pending
+                        .iter()
+                        .position(|(pk, _)| pk.eq_ignore_ascii_case(k_trim))
                     {
                         let (pk, pv) = pending.remove(pos);
                         *line = format!("{} = {}", pk, pv);
@@ -976,8 +986,9 @@ fn upsert_toml_entries(
                     }
                     if let Some((k, _)) = trimmed.split_once('=') {
                         let k_trim = k.trim();
-                        if let Some(pos) =
-                            pending.iter().position(|(pk, _)| pk.eq_ignore_ascii_case(k_trim))
+                        if let Some(pos) = pending
+                            .iter()
+                            .position(|(pk, _)| pk.eq_ignore_ascii_case(k_trim))
                         {
                             let (pk, pv) = pending.remove(pos);
                             *line = format!("{} = {}", pk, pv);
@@ -994,7 +1005,7 @@ fn upsert_toml_entries(
                         .collect();
                     lines.splice(insert_idx..insert_idx, to_insert);
                 } else {
-                    if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
+                    if !lines.is_empty() && !lines.last().is_none_or(|l| l.trim().is_empty()) {
                         lines.push(String::new());
                     }
                     lines.push(target_header);
@@ -1067,7 +1078,7 @@ fn upsert_ares_bml_paths(existing: &str, saves_fwd: &str, games_fwd: &str) -> St
             lines.splice(insert_idx..insert_idx, to_insert);
         }
     } else {
-        if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
+        if !lines.is_empty() && !lines.last().is_none_or(|l| l.trim().is_empty()) {
             lines.push(String::new());
         }
         lines.push("Paths".to_string());
@@ -1085,14 +1096,20 @@ fn upsert_ares_bml_paths(existing: &str, saves_fwd: &str, games_fwd: &str) -> St
 /// Upserts a top-level YAML key (e.g. `pref-path` in Vita3K `config.yml`).
 fn upsert_yaml_key(existing: &str, key: &str, value: &str) -> String {
     let prefix = format!("{}:", key);
-    let formatted = format!("{}: \"{}\"", key, value.replace('\\', "/").replace('"', "\\\""));
+    let formatted = format!(
+        "{}: \"{}\"",
+        key,
+        value.replace('\\', "/").replace('"', "\\\"")
+    );
     let mut lines: Vec<String> = existing
         .lines()
         .map(|l| l.trim_end_matches('\r').to_string())
         .collect();
     let mut replaced = false;
     for line in &mut lines {
-        if !line.starts_with(' ') && !line.starts_with('\t') && line.trim_start().starts_with(&prefix)
+        if !line.starts_with(' ')
+            && !line.starts_with('\t')
+            && line.trim_start().starts_with(&prefix)
         {
             *line = formatted.clone();
             replaced = true;
@@ -1171,7 +1188,7 @@ fn migrate_stray_saves_from_games(
         };
         let lower = fname.to_lowercase();
         let matches_ext = exts.iter().any(|ext| lower.ends_with(ext));
-        let matches_numbered = numbered_prefix.map_or(false, |pref| {
+        let matches_numbered = numbered_prefix.is_some_and(|pref| {
             lower.len() > 4
                 && lower.as_bytes()[lower.len() - 4..lower.len() - 1] == *pref
                 && lower.as_bytes()[lower.len() - 1].is_ascii_digit()
@@ -1321,8 +1338,7 @@ pub fn configure_emulator_saves(
                 .set("MemoryCards", memcards_target.to_string_lossy().as_ref())
                 .set("SaveStates", states_target.to_string_lossy().as_ref())
                 .set("Bios", bios_target.to_string_lossy().as_ref());
-            conf.with_section(Some("GameList"))
-                .set("Paths", &games_str);
+            conf.with_section(Some("GameList")).set("Paths", &games_str);
             conf.write_to_file(&ini_path)
                 .map_err(|e| format!("Erro ao configurar DuckStation settings.ini: {}", e))?;
         }
@@ -1348,8 +1364,7 @@ pub fn configure_emulator_saves(
                 .set("MemoryCards", memcards_target.to_string_lossy().as_ref())
                 .set("Savestates", states_target.to_string_lossy().as_ref())
                 .set("Bios", bios_target.to_string_lossy().as_ref());
-            conf.with_section(Some("GameList"))
-                .set("Paths", &games_str);
+            conf.with_section(Some("GameList")).set("Paths", &games_str);
             conf.write_to_file(&ini_path)
                 .map_err(|e| format!("Erro ao configurar PCSX2.ini: {}", e))?;
         }
@@ -1451,9 +1466,10 @@ pub fn configure_emulator_saves(
                     .entry("autoload_dirs")
                     .or_insert_with(|| serde_json::json!([]));
                 if let Some(arr) = autoload.as_array_mut() {
-                    let already = arr
-                        .iter()
-                        .any(|v| v.as_str().map_or(false, |s| s.eq_ignore_ascii_case(&mods_str)));
+                    let already = arr.iter().any(|v| {
+                        v.as_str()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&mods_str))
+                    });
                     if !already {
                         arr.push(serde_json::Value::String(mods_str));
                     }
@@ -1633,13 +1649,19 @@ pub fn configure_emulator_saves(
                 ],
             );
             let mut ds_bios_entries: Vec<(&str, String)> = Vec::new();
-            if let Some(p) = find_first_file_matching(&bios_target, |n| n.contains("bios7") && n.ends_with(".bin")) {
+            if let Some(p) = find_first_file_matching(&bios_target, |n| {
+                n.contains("bios7") && n.ends_with(".bin")
+            }) {
                 ds_bios_entries.push(("BIOS7Path", toml_quote(&p.to_string_lossy())));
             }
-            if let Some(p) = find_first_file_matching(&bios_target, |n| n.contains("bios9") && n.ends_with(".bin")) {
+            if let Some(p) = find_first_file_matching(&bios_target, |n| {
+                n.contains("bios9") && n.ends_with(".bin")
+            }) {
                 ds_bios_entries.push(("BIOS9Path", toml_quote(&p.to_string_lossy())));
             }
-            if let Some(p) = find_first_file_matching(&bios_target, |n| n.contains("firmware") && n.ends_with(".bin")) {
+            if let Some(p) = find_first_file_matching(&bios_target, |n| {
+                n.contains("firmware") && n.ends_with(".bin")
+            }) {
                 ds_bios_entries.push(("FirmwarePath", toml_quote(&p.to_string_lossy())));
             }
             if !ds_bios_entries.is_empty() {
@@ -1794,10 +1816,8 @@ pub fn configure_emulator_saves(
             let toml_path = emu_dir.join("xemu.toml");
             let existing = fs::read_to_string(&toml_path).unwrap_or_default();
             let eeprom_path = saves_dir.join("eeprom.bin");
-            let mut sys_entries: Vec<(&str, String)> = vec![(
-                "eeprom_path",
-                toml_quote(&eeprom_path.to_string_lossy()),
-            )];
+            let mut sys_entries: Vec<(&str, String)> =
+                vec![("eeprom_path", toml_quote(&eeprom_path.to_string_lossy()))];
             if let Some(p) = find_first_file_matching(&bios_target, |n| {
                 n.contains("mcpx") && n.ends_with(".bin")
             }) {
@@ -1825,7 +1845,13 @@ pub fn configure_emulator_saves(
             );
             let data_dir = emu_dir.join("data");
             fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-            let pref_fwd = format!("{}/", data_dir.to_string_lossy().replace('\\', "/").trim_end_matches('/'));
+            let pref_fwd = format!(
+                "{}/",
+                data_dir
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .trim_end_matches('/')
+            );
             let yml_path = emu_dir.join("config.yml");
             let existing = fs::read_to_string(&yml_path).unwrap_or_default();
             let updated = upsert_yaml_key(&existing, "pref-path", &pref_fwd);
@@ -1933,7 +1959,11 @@ pub fn sync_emulator_saves_after_session(workspace: &Path, console_id: &str) {
         }
         "wiiu" => {
             sync_dir_bidirectional(
-                &emu_dir.join("portable").join("mlc01").join("usr").join("save"),
+                &emu_dir
+                    .join("portable")
+                    .join("mlc01")
+                    .join("usr")
+                    .join("save"),
                 &saves_dir.join("usr_save"),
             );
         }
@@ -1999,7 +2029,6 @@ pub fn sync_emulator_saves_after_session(workspace: &Path, console_id: &str) {
     }
 }
 
-
 // =============================================================================
 // Dedicated Mods / DLCs / Updates Synchronization & Per-Game Inspector
 // =============================================================================
@@ -2022,8 +2051,21 @@ fn normalize_title_tokens(raw: &str) -> Vec<String> {
             w.len() >= 2
                 && !matches!(
                     *w,
-                    "the" | "of" | "and" | "for" | "base" | "update" | "dlc" | "dlcs"
-                        | "mod" | "mods" | "usa" | "eur" | "jpn" | "nsp" | "xci"
+                    "the"
+                        | "of"
+                        | "and"
+                        | "for"
+                        | "base"
+                        | "update"
+                        | "dlc"
+                        | "dlcs"
+                        | "mod"
+                        | "mods"
+                        | "usa"
+                        | "eur"
+                        | "jpn"
+                        | "nsp"
+                        | "xci"
                 )
         })
         .map(|s| s.to_string())
@@ -2049,16 +2091,31 @@ fn is_hex_title_id(name: &str) -> bool {
     name.len() == 16 && name.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+fn re_switch_tid() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\b(0100[0-9a-f]{12})\b").expect("valid regex"))
+}
+
+fn re_version_tag() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\b(v\d+(?:\.\d+)+|v\d{4,})\b").expect("valid regex"))
+}
+
+fn re_bundled_dlcs() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\+\s*\d+\s*dlcs?").expect("valid regex"))
+}
+
 fn extract_title_id_from_text(text: &str) -> Option<String> {
-    let re = Regex::new(r"(?i)\b(0100[0-9a-f]{12})\b").ok()?;
-    re.captures(text)
+    re_switch_tid()
+        .captures(text)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_lowercase())
 }
 
 fn extract_version_tag(text: &str) -> Option<String> {
-    let re = Regex::new(r"(?i)\b(v\d+(?:\.\d+)+|v\d{4,})\b").ok()?;
-    re.captures(text)
+    re_version_tag()
+        .captures(text)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
 }
@@ -2343,10 +2400,7 @@ pub fn inspect_game_addons(
             // 1a. Active Updates (updates.json)
             if let Ok(raw) = fs::read_to_string(game_cfg_dir.join("updates.json")) {
                 if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    let selected = json
-                        .get("selected")
-                        .and_then(|s| s.as_str())
-                        .unwrap_or("");
+                    let selected = json.get("selected").and_then(|s| s.as_str()).unwrap_or("");
                     if let Some(paths) = json.get("paths").and_then(|p| p.as_array()) {
                         for pval in paths {
                             let Some(pstr) = pval.as_str() else {
@@ -2543,7 +2597,7 @@ pub fn inspect_game_addons(
 
             let matches_tid = title_id
                 .as_deref()
-                .map_or(false, |tid| rel.to_lowercase().contains(tid));
+                .is_some_and(|tid| rel.to_lowercase().contains(tid));
             let matches_title = titles_match_loose(game_title, &rel);
 
             if !matches_tid && !matches_title {
@@ -2634,7 +2688,8 @@ pub fn inspect_game_addons(
             enabled: true,
         });
     }
-    if !has_dlc_entry && (fname_lower.contains("+ dlc") || Regex::new(r"(?i)\+\s*\d+\s*dlcs?").map_or(false, |r| r.is_match(rom_filename))) {
+    if !has_dlc_entry && (fname_lower.contains("+ dlc") || re_bundled_dlcs().is_match(rom_filename))
+    {
         items.push(GameAddonItem {
             name: "DLCs embutidas na ROM".to_string(),
             kind: "dlc".to_string(),
@@ -2803,50 +2858,87 @@ mod tests {
         // Verify stray saves were migrated out of games/ into saves/
         assert!(!console_games_dir(&tmp, "gba").join("Pokemon.sav").exists());
         assert!(console_saves_dir(&tmp, "gba").join("Pokemon.sav").is_file());
-        assert!(!console_games_dir(&tmp, "nds").join("MarioKartDS.sav").exists());
-        assert!(console_saves_dir(&tmp, "nds").join("MarioKartDS.sav").is_file());
-        assert!(!console_games_dir(&tmp, "megadrive").join("Sonic3.srm").exists());
-        assert!(console_saves_dir(&tmp, "megadrive").join("Sonic3.srm").is_file());
+        assert!(!console_games_dir(&tmp, "nds")
+            .join("MarioKartDS.sav")
+            .exists());
+        assert!(console_saves_dir(&tmp, "nds")
+            .join("MarioKartDS.sav")
+            .is_file());
+        assert!(!console_games_dir(&tmp, "megadrive")
+            .join("Sonic3.srm")
+            .exists());
+        assert!(console_saves_dir(&tmp, "megadrive")
+            .join("Sonic3.srm")
+            .is_file());
 
         // Verify key native config files were generated with the workspace paths
-        let mesen_cfg = fs::read_to_string(emulators_dir(&tmp).join("nes").join("settings.json")).unwrap();
+        let mesen_cfg =
+            fs::read_to_string(emulators_dir(&tmp).join("nes").join("settings.json")).unwrap();
         assert!(mesen_cfg.contains("OverrideSaveDataFolder"));
         assert!(mesen_cfg.contains("SaveDataFolder"));
 
-        let nds_cfg = fs::read_to_string(emulators_dir(&tmp).join("nds").join("melonDS.toml")).unwrap();
+        let nds_cfg =
+            fs::read_to_string(emulators_dir(&tmp).join("nds").join("melonDS.toml")).unwrap();
         assert!(nds_cfg.contains("SaveFilePath"));
         assert!(nds_cfg.contains("BIOS7Path"));
         assert!(nds_cfg.contains("FirmwarePath"));
 
-        let ares_cfg = fs::read_to_string(emulators_dir(&tmp).join("megadrive").join("settings.bml")).unwrap();
+        let ares_cfg =
+            fs::read_to_string(emulators_dir(&tmp).join("megadrive").join("settings.bml")).unwrap();
         assert!(ares_cfg.contains("Paths"));
         assert!(ares_cfg.contains("Saves:"));
         assert!(ares_cfg.contains("Games:"));
 
-        let rmg_cfg = fs::read_to_string(emulators_dir(&tmp).join("n64").join("Config").join("mupen64plus.cfg")).unwrap();
+        let rmg_cfg = fs::read_to_string(
+            emulators_dir(&tmp)
+                .join("n64")
+                .join("Config")
+                .join("mupen64plus.cfg"),
+        )
+        .unwrap();
         assert!(rmg_cfg.contains("SaveSRAMPath"));
         assert!(rmg_cfg.contains("RomBrowserDirectory"));
 
-        let flycast_cfg = fs::read_to_string(emulators_dir(&tmp).join("dreamcast").join("emu.cfg")).unwrap();
+        let flycast_cfg =
+            fs::read_to_string(emulators_dir(&tmp).join("dreamcast").join("emu.cfg")).unwrap();
         assert!(flycast_cfg.contains("Dreamcast.ContentPath"));
 
-        let xenia_cfg = fs::read_to_string(emulators_dir(&tmp).join("xbox360").join("xenia-canary.config.toml")).unwrap();
+        let xenia_cfg = fs::read_to_string(
+            emulators_dir(&tmp)
+                .join("xbox360")
+                .join("xenia-canary.config.toml"),
+        )
+        .unwrap();
         assert!(xenia_cfg.contains("content_root"));
 
-        let xemu_cfg = fs::read_to_string(emulators_dir(&tmp).join("xbox").join("xemu.toml")).unwrap();
+        let xemu_cfg =
+            fs::read_to_string(emulators_dir(&tmp).join("xbox").join("xemu.toml")).unwrap();
         assert!(xemu_cfg.contains("eeprom_path"));
         assert!(xemu_cfg.contains("bootrom_path"));
         assert!(xemu_cfg.contains("flashrom_path"));
         assert!(xemu_cfg.contains("hdd_path"));
 
-        let vita_cfg = fs::read_to_string(emulators_dir(&tmp).join("psvita").join("config.yml")).unwrap();
+        let vita_cfg =
+            fs::read_to_string(emulators_dir(&tmp).join("psvita").join("config.yml")).unwrap();
         assert!(vita_cfg.contains("pref-path:"));
 
-        let ps4_cfg = fs::read_to_string(emulators_dir(&tmp).join("ps4").join("user").join("config.toml")).unwrap();
+        let ps4_cfg = fs::read_to_string(
+            emulators_dir(&tmp)
+                .join("ps4")
+                .join("user")
+                .join("config.toml"),
+        )
+        .unwrap();
         assert!(ps4_cfg.contains("saveDataPath"));
         assert!(ps4_cfg.contains("gameInstallDirectory"));
 
-        let cemu_cfg = fs::read_to_string(emulators_dir(&tmp).join("wiiu").join("portable").join("settings.xml")).unwrap();
+        let cemu_cfg = fs::read_to_string(
+            emulators_dir(&tmp)
+                .join("wiiu")
+                .join("portable")
+                .join("settings.xml"),
+        )
+        .unwrap();
         assert!(cemu_cfg.contains("<GamePaths>"));
         assert!(cemu_cfg.contains("<Entry>"));
 

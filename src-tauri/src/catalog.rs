@@ -60,7 +60,8 @@ pub async fn load_catalog(remote_url: Option<&str>) -> Result<Catalog, String> {
                     if !too_large {
                         if let Ok(bytes) = resp.bytes().await {
                             if bytes.len() <= MAX_CATALOG_BYTES {
-                                if let Ok(remote_catalog) = serde_json::from_slice::<Catalog>(&bytes)
+                                if let Ok(remote_catalog) =
+                                    serde_json::from_slice::<Catalog>(&bytes)
                                 {
                                     if validate_remote_catalog(&remote_catalog) {
                                         return Ok(remote_catalog);
@@ -108,12 +109,12 @@ mod tests {
                 emu.id
             );
             assert!(
-                emu.pros.as_deref().map_or(false, |s| !s.is_empty()),
+                emu.pros.as_deref().is_some_and(|s| !s.is_empty()),
                 "missing pros for {}",
                 emu.id
             );
             assert!(
-                emu.cons.as_deref().map_or(false, |s| !s.is_empty()),
+                emu.cons.as_deref().is_some_and(|s| !s.is_empty()),
                 "missing cons for {}",
                 emu.id
             );

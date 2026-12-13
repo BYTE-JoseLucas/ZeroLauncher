@@ -273,10 +273,10 @@ pub struct ControllerLiveState {
     /// "select", "start", "l3", "r3", "home", "touchpad",
     /// "dpad_up", "dpad_down", "dpad_left", "dpad_right"
     pub pressed: Vec<String>,
-    pub left_x: f32,  // -1.0 .. 1.0
-    pub left_y: f32,  // -1.0 .. 1.0
-    pub right_x: f32, // -1.0 .. 1.0
-    pub right_y: f32, // -1.0 .. 1.0
+    pub left_x: f32,   // -1.0 .. 1.0
+    pub left_y: f32,   // -1.0 .. 1.0
+    pub right_x: f32,  // -1.0 .. 1.0
+    pub right_y: f32,  // -1.0 .. 1.0
     pub l2_value: f32, // 0.0 .. 1.0
     pub r2_value: f32, // 0.0 .. 1.0
 }

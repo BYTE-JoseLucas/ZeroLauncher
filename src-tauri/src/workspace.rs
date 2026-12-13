@@ -182,13 +182,15 @@ pub fn ensure_console_directories(
             let fw = console_firmware_dir(workspace, console_id);
             fs::create_dir_all(&keys)
                 .map_err(|e| format!("Erro ao criar pasta de keys '{}': {}", keys.display(), e))?;
-            fs::create_dir_all(&fw)
-                .map_err(|e| format!("Erro ao criar pasta de firmware '{}': {}", fw.display(), e))?;
+            fs::create_dir_all(&fw).map_err(|e| {
+                format!("Erro ao criar pasta de firmware '{}': {}", fw.display(), e)
+            })?;
         }
         "ps3" | "psvita" => {
             let fw = console_firmware_dir(workspace, console_id);
-            fs::create_dir_all(&fw)
-                .map_err(|e| format!("Erro ao criar pasta de firmware '{}': {}", fw.display(), e))?;
+            fs::create_dir_all(&fw).map_err(|e| {
+                format!("Erro ao criar pasta de firmware '{}': {}", fw.display(), e)
+            })?;
         }
         _ => {}
     }
@@ -214,8 +216,7 @@ pub fn save_manifest(workspace: &Path, manifest: &LibraryManifest) -> Result<(),
     let path = manifest_path(workspace);
     let content = serde_json::to_string_pretty(manifest)
         .map_err(|e| format!("Erro ao serializar manifesto: {}", e))?;
-    fs::write(&path, content)
-        .map_err(|e| format!("Erro ao gravar {}: {}", path.display(), e))
+    fs::write(&path, content).map_err(|e| format!("Erro ao gravar {}: {}", path.display(), e))
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -342,8 +343,8 @@ pub fn load_library_cache(workspace: &Path) -> Result<LibraryCache, String> {
         });
     }
 
-    let raw = fs::read_to_string(&path)
-        .map_err(|e| format!("Erro ao ler {}: {}", CACHE_FILENAME, e))?;
+    let raw =
+        fs::read_to_string(&path).map_err(|e| format!("Erro ao ler {}: {}", CACHE_FILENAME, e))?;
     let mut cache = serde_json::from_str::<LibraryCache>(&raw)
         .map_err(|e| format!("Arquivo {} inválido: {}", CACHE_FILENAME, e))?;
     hydrate_game_paths(workspace, &mut cache.games);
@@ -357,8 +358,7 @@ pub fn save_library_cache(workspace: &Path, cache: &LibraryCache) -> Result<(), 
     let path = cache_path(workspace);
     let content = serde_json::to_string_pretty(cache)
         .map_err(|e| format!("Erro ao serializar cache da biblioteca: {}", e))?;
-    fs::write(&path, content)
-        .map_err(|e| format!("Erro ao gravar {}: {}", CACHE_FILENAME, e))
+    fs::write(&path, content).map_err(|e| format!("Erro ao gravar {}: {}", CACHE_FILENAME, e))
 }
 
 pub fn detect_existing_consoles(workspace: &Path) -> Vec<String> {

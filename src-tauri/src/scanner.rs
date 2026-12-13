@@ -7,7 +7,66 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use walkdir::WalkDir;
+
+fn re_parens() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\([^)]*\)").expect("valid regex"))
+}
+
+fn re_brackets() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\[[^\]]*\]").expect("valid regex"))
+}
+
+fn re_braces() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\{[^}]*\}").expect("valid regex"))
+}
+
+fn re_sep() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"[_\.]+").expect("valid regex"))
+}
+
+fn re_spaces() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\s{2,}").expect("valid regex"))
+}
+
+fn re_switch_suffix() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\s*[-–]\s*base(\s*\+.*)?$|\s*\+\s*(update|upd|dlc).*$")
+            .expect("valid regex")
+    })
+}
+
+fn re_has_base() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(^|[\s\-_\[(\+])base([\s\-_\])\+]|\b|$)").expect("valid regex")
+    })
+}
+
+fn re_tid() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\b0100[0-9a-f]{9}([0-9a-f]{3})\b").expect("valid regex"))
+}
+
+fn re_addon_token() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(^|[\s\-_\[(])(dlc|dlcs|update|upd|patch|addon|add-on)([\s\-_\]).]|$)")
+            .expect("valid regex")
+    })
+}
+
+fn re_nonzero_ver() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)[\[(]v([1-9][0-9]{4,})[\])]").expect("valid regex"))
+}
 
 /// Cleans a ROM filename into a readable title by stripping extension,
 /// region/revision/verification tags like `(USA)`, `[!]`, `(Rev 1)`, `{...}`,
@@ -18,23 +77,14 @@ pub fn clean_rom_name(filename: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or(filename);
 
-    let re_parens = Regex::new(r"\([^)]*\)").expect("valid regex");
-    let re_brackets = Regex::new(r"\[[^\]]*\]").expect("valid regex");
-    let re_braces = Regex::new(r"\{[^}]*\}").expect("valid regex");
-    let re_sep = Regex::new(r"[_\.]+").expect("valid regex");
-    let re_spaces = Regex::new(r"\s{2,}").expect("valid regex");
-
-    let s = re_parens.replace_all(stem, " ");
-    let s = re_brackets.replace_all(&s, " ");
-    let s = re_braces.replace_all(&s, " ");
-    let s = re_sep.replace_all(&s, " ");
-    let s = re_spaces.replace_all(&s, " ");
+    let s = re_parens().replace_all(stem, " ");
+    let s = re_brackets().replace_all(&s, " ");
+    let s = re_braces().replace_all(&s, " ");
+    let s = re_sep().replace_all(&s, " ");
+    let s = re_spaces().replace_all(&s, " ");
     let trimmed = s.trim();
     // Strip Switch packaging suffixes such as "- Base", "- Base + Update v1 3 0 + 7 DLCs"
-    let re_switch_suffix =
-        Regex::new(r"(?i)\s*[-–]\s*base(\s*\+.*)?$|\s*\+\s*(update|upd|dlc).*$")
-            .expect("valid regex");
-    let s = re_switch_suffix.replace_all(trimmed, "");
+    let s = re_switch_suffix().replace_all(trimmed, "");
     let mut cleaned = s.trim().trim_matches('-').trim().to_string();
 
     // Normalize "Legend of Zelda, The" -> "The Legend of Zelda"
@@ -85,15 +135,13 @@ pub fn is_switch_addon_or_update(rel_path: &str, filename: &str) -> bool {
 
     // Combined dumps like "Super Mario Odyssey - Base + Update v1.3.0.xci" or
     // "Crash Team Racing - Base + Update v1.0.15 + 7 DLCs.xci" are playable base games!
-    let re_has_base = Regex::new(r"(?i)(^|[\s\-_\[(\+])base([\s\-_\])\+]|\b|$)").expect("valid regex");
-    if re_has_base.is_match(stem) {
+    if re_has_base().is_match(stem) {
         return false;
     }
 
     // Nintendo Switch Title ID check: 16 hex chars starting with 0100.
     // Base game Title IDs end in `000`; `800` is an Update; any other non-000 suffix is a DLC.
-    let re_tid = Regex::new(r"(?i)\b0100[0-9a-f]{9}([0-9a-f]{3})\b").expect("valid regex");
-    if let Some(caps) = re_tid.captures(stem) {
+    if let Some(caps) = re_tid().captures(stem) {
         if let Some(suffix) = caps.get(1) {
             if suffix.as_str() != "000" {
                 return true;
@@ -102,20 +150,12 @@ pub fn is_switch_addon_or_update(rel_path: &str, filename: &str) -> bool {
     }
 
     // Explicit standalone DLC / Update / Patch tokens in filename
-    let re_addon_token =
-        Regex::new(r"(?i)(^|[\s\-_\[(])(dlc|dlcs|update|upd|patch|addon|add-on)([\s\-_\]).]|$)")
-            .expect("valid regex");
-    if re_addon_token.is_match(stem) {
+    if re_addon_token().is_match(stem) {
         return true;
     }
 
     // Non-zero Switch update version tag `[v65536]`, `[v131072]`, `[v196608]`, etc. without "Base"
-    let re_nonzero_ver = Regex::new(r"(?i)[\[(]v([1-9][0-9]{4,})[\])]").expect("valid regex");
-    if re_nonzero_ver.is_match(stem) {
-        return true;
-    }
-
-    false
+    re_nonzero_ver().is_match(stem)
 }
 
 /// Scans ONLY the `<console>/games/` directories that currently exist inside `workspace`.
@@ -291,7 +331,7 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
 
     let removed_count = existing_by_id.len();
 
-    discovered_games.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    discovered_games.sort_by_key(|a| a.title.to_lowercase());
     hydrate_game_paths(workspace, &mut discovered_games);
 
     let cache = LibraryCache {

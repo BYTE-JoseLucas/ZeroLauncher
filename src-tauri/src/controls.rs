@@ -1,6 +1,4 @@
-use crate::models::{
-    ConnectedController, ControllerConfig, ControllerLiveState, KeyboardBindings,
-};
+use crate::models::{ConnectedController, ControllerConfig, ControllerLiveState, KeyboardBindings};
 use crate::workspace::{emulators_dir, metadata_dir};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,8 +23,7 @@ pub fn save_controller_config(workspace: &Path, cfg: &ControllerConfig) -> Resul
     let path = controls_config_path(workspace);
     let content = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Erro ao serializar configuração de controles: {}", e))?;
-    fs::write(&path, content)
-        .map_err(|e| format!("Erro ao salvar {}: {}", CONTROLS_FILENAME, e))
+    fs::write(&path, content).map_err(|e| format!("Erro ao salvar {}: {}", CONTROLS_FILENAME, e))
 }
 
 pub fn classify_controller(vid: u16, pid: u16, raw_name: &str) -> (&'static str, String) {
@@ -140,7 +137,11 @@ fn normalize_axis_u16(val: u32) -> f32 {
 
 fn normalize_trigger_u16(val: u32) -> f32 {
     let norm = val.min(65535) as f32 / 65535.0;
-    if norm < 0.05 { 0.0 } else { norm.clamp(0.0, 1.0) }
+    if norm < 0.05 {
+        0.0
+    } else {
+        norm.clamp(0.0, 1.0)
+    }
 }
 
 pub fn decode_winmm_buttons(controller_type: &str, buttons_mask: u32, pov: u32) -> Vec<String> {
@@ -165,50 +166,128 @@ pub fn decode_winmm_buttons(controller_type: &str, buttons_mask: u32, pov: u32) 
 
     match controller_type {
         "ps5" | "ps4" => {
-            if has(0) { out.push("west".to_string()); }     // Square
-            if has(1) { out.push("south".to_string()); }    // Cross
-            if has(2) { out.push("east".to_string()); }     // Circle
-            if has(3) { out.push("north".to_string()); }    // Triangle
-            if has(4) { out.push("l1".to_string()); }
-            if has(5) { out.push("r1".to_string()); }
-            if has(6) { out.push("l2".to_string()); }
-            if has(7) { out.push("r2".to_string()); }
-            if has(8) { out.push("select".to_string()); }   // Share / Create
-            if has(9) { out.push("start".to_string()); }    // Options
-            if has(10) { out.push("l3".to_string()); }
-            if has(11) { out.push("r3".to_string()); }
-            if has(12) { out.push("home".to_string()); }    // PS
-            if has(13) { out.push("touchpad".to_string()); }
+            if has(0) {
+                out.push("west".to_string());
+            } // Square
+            if has(1) {
+                out.push("south".to_string());
+            } // Cross
+            if has(2) {
+                out.push("east".to_string());
+            } // Circle
+            if has(3) {
+                out.push("north".to_string());
+            } // Triangle
+            if has(4) {
+                out.push("l1".to_string());
+            }
+            if has(5) {
+                out.push("r1".to_string());
+            }
+            if has(6) {
+                out.push("l2".to_string());
+            }
+            if has(7) {
+                out.push("r2".to_string());
+            }
+            if has(8) {
+                out.push("select".to_string());
+            } // Share / Create
+            if has(9) {
+                out.push("start".to_string());
+            } // Options
+            if has(10) {
+                out.push("l3".to_string());
+            }
+            if has(11) {
+                out.push("r3".to_string());
+            }
+            if has(12) {
+                out.push("home".to_string());
+            } // PS
+            if has(13) {
+                out.push("touchpad".to_string());
+            }
         }
         "switch" => {
-            if has(0) { out.push("south".to_string()); }    // B
-            if has(1) { out.push("east".to_string()); }     // A
-            if has(2) { out.push("west".to_string()); }     // Y
-            if has(3) { out.push("north".to_string()); }    // X
-            if has(4) { out.push("l1".to_string()); }       // L
-            if has(5) { out.push("r1".to_string()); }       // R
-            if has(6) { out.push("l2".to_string()); }       // ZL
-            if has(7) { out.push("r2".to_string()); }       // ZR
-            if has(8) { out.push("select".to_string()); }   // Minus
-            if has(9) { out.push("start".to_string()); }    // Plus
-            if has(10) { out.push("l3".to_string()); }
-            if has(11) { out.push("r3".to_string()); }
-            if has(12) { out.push("home".to_string()); }
-            if has(13) { out.push("touchpad".to_string()); } // Capture
+            if has(0) {
+                out.push("south".to_string());
+            } // B
+            if has(1) {
+                out.push("east".to_string());
+            } // A
+            if has(2) {
+                out.push("west".to_string());
+            } // Y
+            if has(3) {
+                out.push("north".to_string());
+            } // X
+            if has(4) {
+                out.push("l1".to_string());
+            } // L
+            if has(5) {
+                out.push("r1".to_string());
+            } // R
+            if has(6) {
+                out.push("l2".to_string());
+            } // ZL
+            if has(7) {
+                out.push("r2".to_string());
+            } // ZR
+            if has(8) {
+                out.push("select".to_string());
+            } // Minus
+            if has(9) {
+                out.push("start".to_string());
+            } // Plus
+            if has(10) {
+                out.push("l3".to_string());
+            }
+            if has(11) {
+                out.push("r3".to_string());
+            }
+            if has(12) {
+                out.push("home".to_string());
+            }
+            if has(13) {
+                out.push("touchpad".to_string());
+            } // Capture
         }
         _ => {
             // Xbox / XInput / generic standard layout
-            if has(0) { out.push("south".to_string()); }    // A
-            if has(1) { out.push("east".to_string()); }     // B
-            if has(2) { out.push("west".to_string()); }     // X
-            if has(3) { out.push("north".to_string()); }    // Y
-            if has(4) { out.push("l1".to_string()); }       // LB
-            if has(5) { out.push("r1".to_string()); }       // RB
-            if has(6) { out.push("select".to_string()); }   // View / Back
-            if has(7) { out.push("start".to_string()); }    // Menu / Start
-            if has(8) { out.push("l3".to_string()); }
-            if has(9) { out.push("r3".to_string()); }
-            if has(10) { out.push("home".to_string()); }
+            if has(0) {
+                out.push("south".to_string());
+            } // A
+            if has(1) {
+                out.push("east".to_string());
+            } // B
+            if has(2) {
+                out.push("west".to_string());
+            } // X
+            if has(3) {
+                out.push("north".to_string());
+            } // Y
+            if has(4) {
+                out.push("l1".to_string());
+            } // LB
+            if has(5) {
+                out.push("r1".to_string());
+            } // RB
+            if has(6) {
+                out.push("select".to_string());
+            } // View / Back
+            if has(7) {
+                out.push("start".to_string());
+            } // Menu / Start
+            if has(8) {
+                out.push("l3".to_string());
+            }
+            if has(9) {
+                out.push("r3".to_string());
+            }
+            if has(10) {
+                out.push("home".to_string());
+            }
         }
     }
 
@@ -304,8 +383,16 @@ pub fn poll_controller_live_state(preferred_index: Option<u32>) -> ControllerLiv
                 _ => {
                     let rx = normalize_axis_u16(info.dwZpos);
                     let ry = normalize_axis_u16(info.dwRpos);
-                    let l2 = if pressed.iter().any(|b| b == "l2") { 1.0 } else { 0.0 };
-                    let r2 = if pressed.iter().any(|b| b == "r2") { 1.0 } else { 0.0 };
+                    let l2 = if pressed.iter().any(|b| b == "l2") {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    let r2 = if pressed.iter().any(|b| b == "r2") {
+                        1.0
+                    } else {
+                        0.0
+                    };
                     (rx, ry, l2, r2)
                 }
             };
@@ -335,11 +422,7 @@ pub fn poll_controller_live_state(_preferred_index: Option<u32>) -> ControllerLi
 
 /// Line-preserving INI updater: updates or inserts key/value pairs inside `[section]`
 /// without stripping comments, indentation, or unrelated sections (crucial for snes9x.conf).
-pub fn upsert_ini_entries(
-    content: &str,
-    section: &str,
-    entries: &[(&str, String)],
-) -> String {
+pub fn upsert_ini_entries(content: &str, section: &str, entries: &[(&str, String)]) -> String {
     let target_header = format!("[{}]", section).to_lowercase();
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
@@ -370,10 +453,8 @@ pub fn upsert_ini_entries(
             inserted_after -= 1;
         }
 
-        let mut remaining: Vec<(&str, &str)> = entries
-            .iter()
-            .map(|(k, v)| (*k, v.as_str()))
-            .collect();
+        let mut remaining: Vec<(&str, &str)> =
+            entries.iter().map(|(k, v)| (*k, v.as_str())).collect();
 
         for line in &mut lines[start + 1..section_end] {
             let trimmed = line.trim();
@@ -405,7 +486,7 @@ pub fn upsert_ini_entries(
             inserted_after += 1;
         }
     } else {
-        if !lines.is_empty() && !lines.last().map_or(true, |l| l.trim().is_empty()) {
+        if !lines.is_empty() && !lines.last().is_none_or(|l| l.trim().is_empty()) {
             lines.push(String::new());
         }
         lines.push(format!("[{}]", section));
@@ -489,16 +570,19 @@ fn snes_keyboard_entries(kb: &KeyboardBindings) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn resolve_active_controller<'a>(
+fn resolve_active_controller(
     cfg: &ControllerConfig,
-    detected: &'a [ConnectedController],
+    detected: &[ConnectedController],
 ) -> Option<(u32, String)> {
     if cfg.input_mode == "keyboard" {
         return None;
     }
 
     let chosen = if let Some(wanted_idx) = cfg.joystick_index {
-        detected.iter().find(|c| c.index == wanted_idx).or_else(|| detected.first())
+        detected
+            .iter()
+            .find(|c| c.index == wanted_idx)
+            .or_else(|| detected.first())
     } else {
         detected.first()
     };
@@ -772,7 +856,10 @@ pub fn apply_controls_for_emulator(
                 if let Ok(raw) = fs::read_to_string(&config_path) {
                     if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&raw) {
                         if let Some(obj) = json.as_object_mut() {
-                            obj.insert("enable_keyboard".to_string(), serde_json::Value::Bool(true));
+                            obj.insert(
+                                "enable_keyboard".to_string(),
+                                serde_json::Value::Bool(true),
+                            );
                             obj.insert("enable_mouse".to_string(), serde_json::Value::Bool(true));
                         }
                         if let Ok(serialized) = serde_json::to_string_pretty(&json) {
