@@ -99,6 +99,26 @@ pub fn manifest_path(workspace: &Path) -> PathBuf {
     workspace.join(MANIFEST_FILENAME)
 }
 
+/// Checks standard portable layouts relative to `exe_path` for an existing
+/// `zerolauncher-library.json` manifest (same folder, `./ZeroLauncher/`, or parent folder).
+pub fn find_portable_workspace_from_exe(exe_path: &Path) -> Option<PathBuf> {
+    let exe_dir = exe_path.parent()?;
+    let mut candidates = vec![exe_dir.to_path_buf(), exe_dir.join("ZeroLauncher")];
+    if let Some(parent) = exe_dir.parent() {
+        candidates.push(parent.to_path_buf());
+    }
+    candidates
+        .into_iter()
+        .find(|dir| manifest_path(dir).is_file())
+}
+
+/// Detects a portable ZeroLauncher library sitting alongside the running executable.
+pub fn detect_portable_workspace() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let found = find_portable_workspace_from_exe(&exe)?;
+    Some(found.to_string_lossy().to_string())
+}
+
 pub fn emulators_dir(workspace: &Path) -> PathBuf {
     workspace.join(EMULATORS_DIR)
 }
@@ -757,6 +777,39 @@ mod tests {
                     .starts_with("library-cache.json.corrupt.")
             });
         assert!(has_backup);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_find_portable_workspace_from_exe() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_test_portable_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let exe_dir = tmp.join("app");
+        let exe_path = exe_dir.join("ZeroLauncher.exe");
+        fs::create_dir_all(&exe_dir).unwrap();
+
+        // None when no manifest exists
+        assert!(find_portable_workspace_from_exe(&exe_path).is_none());
+
+        // Parent layout: <library>/app/ZeroLauncher.exe
+        fs::write(manifest_path(&tmp), b"{}").unwrap();
+        assert_eq!(
+            find_portable_workspace_from_exe(&exe_path),
+            Some(tmp.clone())
+        );
+
+        // Subfolder layout takes priority over parent: <exe_dir>/ZeroLauncher/
+        let sub = exe_dir.join("ZeroLauncher");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(manifest_path(&sub), b"{}").unwrap();
+        assert_eq!(find_portable_workspace_from_exe(&exe_path), Some(sub));
+
+        // Same-folder layout has highest priority: <exe_dir>/
+        fs::write(manifest_path(&exe_dir), b"{}").unwrap();
+        assert_eq!(find_portable_workspace_from_exe(&exe_path), Some(exe_dir));
 
         let _ = fs::remove_dir_all(&tmp);
     }

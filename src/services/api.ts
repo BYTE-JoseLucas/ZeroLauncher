@@ -95,6 +95,9 @@ export function getCoverImageUrl(coverFullPath: string | null, cacheBust?: numbe
 }
 
 export const api = {
+  detectPortableWorkspace: () =>
+    invoke<string | null>("detect_portable_workspace"),
+
   validateWorkspace: (workspacePath: string) =>
     invoke<WorkspaceStatus>("validate_workspace", { workspacePath }),
 

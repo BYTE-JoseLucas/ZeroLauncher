@@ -65,6 +65,11 @@ fn allow_workspace_covers(app: &AppHandle, ws: &Path) {
 }
 
 #[tauri::command]
+fn detect_portable_workspace() -> Option<String> {
+    workspace::detect_portable_workspace()
+}
+
+#[tauri::command]
 fn validate_workspace(
     app: AppHandle,
     active_ws: State<'_, ActiveWorkspace>,
@@ -706,6 +711,7 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            detect_portable_workspace,
             validate_workspace,
             create_workspace,
             load_workspace,

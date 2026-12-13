@@ -221,25 +221,59 @@ export const App: React.FC = () => {
         if (cancelled) return;
         setSettings(loadedSettings);
 
+        let resolvedPath: string | null = null;
+        let autoDetectedPortable = false;
+        let invalidPrevious: { path: string; error: string } | null = null;
+
         if (savedPath) {
           const status = await api.validateWorkspace(savedPath);
           if (cancelled) return;
           if (status.valid) {
-            setWorkspacePath(savedPath);
-            const cachedGames = await refreshLibraryData(savedPath, loadedSettings);
-            if (
-              !cancelled &&
-              cachedGames.length > 0 &&
-              cachedGames.some((g) => !g.cover_full_path)
-            ) {
-              void runBatchScrape(savedPath, loadedSettings, true, false);
-            }
+            resolvedPath = savedPath;
           } else {
-            setPreviousInvalidPath(savedPath);
-            setWorkspaceError(
-              status.error || "A pasta da biblioteca anterior não foi encontrada."
+            invalidPrevious = {
+              path: savedPath,
+              error: status.error || "A pasta da biblioteca anterior não foi encontrada.",
+            };
+          }
+        }
+
+        // Portable fallback: if no saved workspace or drive letter changed, look next to the executable
+        if (!resolvedPath) {
+          const portablePath = await api.detectPortableWorkspace().catch(() => null);
+          if (cancelled) return;
+          if (portablePath) {
+            const status = await api.loadWorkspace(portablePath);
+            if (cancelled) return;
+            if (status.valid) {
+              resolvedPath = portablePath;
+              autoDetectedPortable = true;
+              await saveWorkspacePath(portablePath);
+            }
+          }
+        }
+
+        if (resolvedPath) {
+          setWorkspacePath(resolvedPath);
+          setPreviousInvalidPath(null);
+          setWorkspaceError(null);
+          const cachedGames = await refreshLibraryData(resolvedPath, loadedSettings);
+          if (!cancelled && autoDetectedPortable && invalidPrevious) {
+            showToast(
+              "info",
+              "Biblioteca portátil reconectada automaticamente ao lado do ZeroLauncher."
             );
           }
+          if (
+            !cancelled &&
+            cachedGames.length > 0 &&
+            cachedGames.some((g) => !g.cover_full_path)
+          ) {
+            void runBatchScrape(resolvedPath, loadedSettings, true, false);
+          }
+        } else if (invalidPrevious) {
+          setPreviousInvalidPath(invalidPrevious.path);
+          setWorkspaceError(invalidPrevious.error);
         }
       } catch (err) {
         if (!cancelled) {
@@ -255,7 +289,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [refreshLibraryData, runBatchScrape]);
+  }, [refreshLibraryData, runBatchScrape, showToast]);
 
   // Subscribe to Tauri real-time download, metadata, session & playtime events (safe async cleanup)
   useEffect(() => {
