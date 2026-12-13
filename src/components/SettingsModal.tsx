@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useI18n, type Locale } from "@/i18n";
 import { pickFolderDialog } from "@/services/api";
 import type { MetadataProgressEvent, MetadataSettings } from "@/types";
 
@@ -49,6 +50,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [form, setForm] = useState<MetadataSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const { locale, setLocale, t } = useI18n();
 
   useEffect(() => {
     if (open) {
@@ -81,7 +83,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
       <DialogContent className="max-h-[88vh] max-w-2xl overflow-y-auto">
-        <DialogTitle>Configurações</DialogTitle>
+        <DialogTitle>{t("settings.title")}</DialogTitle>
         <DialogDescription>
           Gerencie sua biblioteca portátil, provedores de metadados/capas e feed
           do catálogo de emuladores.
@@ -127,6 +129,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <FolderPlus className="h-3.5 w-3.5" />
                 Criar Nova Biblioteca
               </Button>
+            </div>
+          </section>
+
+          {/* Language / i18n Section */}
+          <section className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  {t("settings.languageTitle")}
+                </h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  {t("settings.languageDescription")}
+                </p>
+              </div>
+              <div
+                className="inline-flex rounded-lg border border-zinc-700 bg-zinc-950 p-0.5"
+                role="group"
+                aria-label={t("settings.languageTitle")}
+              >
+                {(
+                  [
+                    { id: "pt-BR", label: "Português (BR)" },
+                    { id: "en-US", label: "English (US)" },
+                  ] as Array<{ id: Locale; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLocale(opt.id)}
+                    className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                      locale === opt.id
+                        ? "bg-violet-600 text-white"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </section>
 

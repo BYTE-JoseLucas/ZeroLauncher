@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
+import { useI18n } from "@/i18n";
 import { getCoverImageUrl } from "@/services/api";
 import {
   cn,
@@ -133,6 +134,7 @@ const GameListComponent: React.FC<GameListProps> = ({
   onOpenFolder,
   onClearFilters,
 }) => {
+  const { t } = useI18n();
   const [failedCovers, setFailedCovers] = useState<Record<string, true>>({});
   const [sortBy, setSortBy] = useState<SortColumn>("title");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
@@ -687,7 +689,7 @@ const GameListComponent: React.FC<GameListProps> = ({
                     className="cursor-pointer px-3 py-3 transition-colors hover:text-[#f3f4f6]"
                   >
                     <div className="inline-flex items-center gap-1">
-                      <span>Jogo</span>
+                      <span>{t("list.colGame")}</span>
                       {renderSortIndicator("title")}
                     </div>
                   </th>
@@ -696,13 +698,13 @@ const GameListComponent: React.FC<GameListProps> = ({
                     className="cursor-pointer px-3 py-3 transition-colors hover:text-[#f3f4f6]"
                   >
                     <div className="inline-flex items-center gap-1">
-                      <span>Plataforma</span>
+                      <span>{t("list.colPlatform")}</span>
                       {renderSortIndicator("console_id")}
                     </div>
                   </th>
                   {visibleColumns.emulator && (
                     <th className="px-3 py-3">
-                      <span>Emulador</span>
+                      <span>{t("list.colEmulator")}</span>
                     </th>
                   )}
                   {visibleColumns.genre && (
@@ -711,7 +713,7 @@ const GameListComponent: React.FC<GameListProps> = ({
                       className="cursor-pointer px-3 py-3 transition-colors hover:text-[#f3f4f6]"
                     >
                       <div className="inline-flex items-center gap-1">
-                        <span>Gênero</span>
+                        <span>{t("list.colGenre")}</span>
                         {renderSortIndicator("genre")}
                       </div>
                     </th>
@@ -722,7 +724,7 @@ const GameListComponent: React.FC<GameListProps> = ({
                       className="cursor-pointer whitespace-nowrap px-3 py-3 text-right transition-colors hover:text-[#f3f4f6]"
                     >
                       <div className="inline-flex items-center justify-end gap-1">
-                        <span>Tempo Jogado</span>
+                        <span>{t("list.colPlayTime")}</span>
                         {renderSortIndicator("play_time_seconds")}
                       </div>
                     </th>
@@ -733,7 +735,7 @@ const GameListComponent: React.FC<GameListProps> = ({
                       className="cursor-pointer px-3 py-3 text-right transition-colors hover:text-[#f3f4f6]"
                     >
                       <div className="inline-flex items-center justify-end gap-1">
-                        <span>Jogado</span>
+                        <span>{t("list.colPlayCount")}</span>
                         {renderSortIndicator("play_count")}
                       </div>
                     </th>
@@ -744,7 +746,7 @@ const GameListComponent: React.FC<GameListProps> = ({
                       className="cursor-pointer px-3 py-3 text-right transition-colors hover:text-[#f3f4f6]"
                     >
                       <div className="inline-flex items-center justify-end gap-1">
-                        <span>Última Vez</span>
+                        <span>{t("list.colLastPlayed")}</span>
                         {renderSortIndicator("last_played")}
                       </div>
                     </th>
@@ -755,12 +757,14 @@ const GameListComponent: React.FC<GameListProps> = ({
                       className="cursor-pointer px-3 py-3 text-right transition-colors hover:text-[#f3f4f6]"
                     >
                       <div className="inline-flex items-center justify-end gap-1">
-                        <span>Tamanho</span>
+                        <span>{t("list.colSize")}</span>
                         {renderSortIndicator("file_size_bytes")}
                       </div>
                     </th>
                   )}
-                  <th className="w-36 py-3 pl-3 pr-4 text-right">Ações</th>
+                  <th className="w-36 py-3 pl-3 pr-4 text-right">
+                    {t("list.colActions")}
+                  </th>
                 </tr>
               </thead>
 
@@ -855,8 +859,8 @@ const GameListComponent: React.FC<GameListProps> = ({
                           }}
                           title={
                             game.favorite
-                              ? "Remover dos favoritos"
-                              : "Adicionar aos favoritos"
+                              ? t("list.removeFavorite")
+                              : t("list.addFavorite")
                           }
                           className={cn(
                             "rounded-lg p-1.5 transition-colors hover:bg-[#0b0c10]/60 cursor-pointer",
@@ -1064,7 +1068,9 @@ const GameListComponent: React.FC<GameListProps> = ({
                             )}
                           >
                             <Play className="h-3 w-3 fill-current" />
-                            <span>{emuInstalled ? "Jogar" : "Instalar"}</span>
+                            <span>
+                              {emuInstalled ? t("list.play") : t("list.install")}
+                            </span>
                           </button>
 
                           <button

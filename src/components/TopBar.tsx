@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
 import appLogo from "@/assets/logo.webp";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { ConsoleFilter } from "@/types";
 
@@ -94,6 +95,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   visibleColumns,
   onToggleColumn,
 }) => {
+  const { t } = useI18n();
   const [columnsOpen, setColumnsOpen] = useState(false);
   const columnsMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -143,12 +145,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Center: Platform Filter Pills */}
         <nav
-          aria-label="Filtros de plataforma"
+          aria-label={t("topbar.platformFilters")}
           className="order-3 w-full overflow-x-auto pb-1 xl:order-2 xl:w-auto xl:pb-0"
         >
           <div className="inline-flex h-[34px] min-w-max items-center gap-0.5 rounded-xl border border-[#242838] bg-[#13151d] p-0.5">
             {(visibleConsoleTabs.length > 0 ? visibleConsoleTabs : (["all"] as ConsoleFilter[])).map((cid) => {
               const meta = getConsoleMeta(cid);
+              const label = cid === "all" ? t("topbar.allTab") : meta.label;
               const active = selectedConsole === cid;
               const count = countsByConsole[cid] ?? 0;
               return (
@@ -164,7 +167,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   )}
                 >
                   <ConsoleIcon consoleId={cid} className="h-3.5 w-3.5" />
-                  <span>{meta.label}</span>
+                  <span>{label}</span>
                   <span
                     className={cn(
                       "rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums",
@@ -191,7 +194,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Buscar jogos... (/)"
+              placeholder={t("topbar.searchPlaceholder")}
               autoComplete="off"
               className="h-[34px] w-40 rounded-xl border border-[#242838] bg-[#13151d] pl-8 pr-7 text-xs text-[#f3f4f6] placeholder:text-[#8b92a8] transition-all focus:border-[#6d5dfc] focus:outline-none focus:ring-1 focus:ring-[#6d5dfc]/40 sm:w-44 lg:w-48"
             />
@@ -202,8 +205,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onSearchChange("");
                   searchInputRef.current?.focus();
                 }}
-                title="Limpar busca (Esc)"
-                aria-label="Limpar busca"
+                title={`${t("topbar.clearSearch")} (Esc)`}
+                aria-label={t("topbar.clearSearch")}
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#8b92a8] hover:text-[#f3f4f6] cursor-pointer"
               >
                 <X className="h-3 w-3" />
@@ -216,7 +219,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onScanGames}
             disabled={isScanning}
-            title="Escanear jogos nas pastas"
+            title={t("topbar.scanTitle")}
             className="inline-flex h-[34px] items-center gap-1.5 rounded-xl border border-[#242838] bg-[#13151d] px-2.5 text-xs font-medium text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] disabled:opacity-60 cursor-pointer"
           >
             <RefreshCw
@@ -226,7 +229,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             />
             <span className="hidden sm:inline">
-              {isScanning ? "Escaneando..." : "Escanear"}
+              {isScanning ? t("topbar.scanning") : t("topbar.scan")}
             </span>
           </button>
 
@@ -241,7 +244,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             ) : (
               <Cpu className="h-3.5 w-3.5 text-[#6d5dfc]" />
             )}
-            <span className="hidden md:inline">Emuladores</span>
+            <span className="hidden md:inline">{t("topbar.emulators")}</span>
             <span className="rounded-md bg-[#6d5dfc] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums">
               {installedEmulatorsCount}/{totalEmulatorsCount || 5}
             </span>
@@ -251,12 +254,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div
             className="inline-flex h-[34px] items-center rounded-xl border border-[#242838] bg-[#13151d] p-0.5"
             role="group"
-            aria-label="Densidade da lista"
+            aria-label={t("topbar.densityLabel")}
           >
             <button
               type="button"
               onClick={() => onChangeDensity("comfortable")}
-              title="Visualização Confortável"
+              title={t("topbar.densityComfortable")}
               className={cn(
                 "h-full rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer",
                 density === "comfortable"
@@ -264,12 +267,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   : "text-[#8b92a8] hover:text-[#f3f4f6]"
               )}
             >
-              Confortável
+              {t("topbar.densityComfortable")}
             </button>
             <button
               type="button"
               onClick={() => onChangeDensity("compact")}
-              title="Visualização Compacta"
+              title={t("topbar.densityCompact")}
               className={cn(
                 "h-full rounded-lg px-2.5 text-xs font-medium transition-colors cursor-pointer",
                 density === "compact"
@@ -277,7 +280,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   : "text-[#8b92a8] hover:text-[#f3f4f6]"
               )}
             >
-              Compacta
+              {t("topbar.densityCompact")}
             </button>
           </div>
 
@@ -286,8 +289,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => setColumnsOpen((o) => !o)}
-              title="Personalizar colunas visíveis"
-              aria-label="Personalizar colunas visíveis"
+              title={t("topbar.columnsTitle")}
+              aria-label={t("topbar.columnsTitle")}
               aria-expanded={columnsOpen}
               className={cn(
                 "inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-[#242838] bg-[#13151d] text-[#8b92a8] transition-colors hover:bg-[#1a1d28] hover:text-[#f3f4f6] cursor-pointer",
