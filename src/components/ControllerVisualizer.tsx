@@ -1,8 +1,8 @@
 import React, { useState } from "react";
-import ps5Img from "@/assets/controllers/ps5.png";
-import ps4Img from "@/assets/controllers/ps4.png";
-import xboxImg from "@/assets/controllers/xbox.png";
-import switchImg from "@/assets/controllers/switch.png";
+import ps5Img from "@/assets/controllers/ps5.webp";
+import ps4Img from "@/assets/controllers/ps4.webp";
+import xboxImg from "@/assets/controllers/xbox.webp";
+import switchImg from "@/assets/controllers/switch.webp";
 import type { ControllerLiveState, KeyboardBindings } from "@/types";
 
 export type VisualControllerKind = "ps5" | "ps4" | "xbox" | "switch" | "keyboard";

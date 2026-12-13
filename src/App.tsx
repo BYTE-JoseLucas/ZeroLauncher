@@ -110,7 +110,7 @@ export const App: React.FC = () => {
   });
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [addonsGameId, setAddonsGameId] = useState<string | null>(null);
-  const [coverVersion, setCoverVersion] = useState<number>(() => Date.now());
+  const [coverVersions, setCoverVersions] = useState<Record<string, number>>({});
 
   const [isScanning, setIsScanning] = useState(false);
   const [isScrapingAll, setIsScrapingAll] = useState(false);
@@ -190,7 +190,16 @@ export const App: React.FC = () => {
           onlyMissing
         );
         setGames(updated);
-        setCoverVersion(Date.now());
+        if (!onlyMissing) {
+          const now = Date.now();
+          setCoverVersions((prev) => {
+            const next = { ...prev };
+            for (const g of updated) {
+              if (g.cover_full_path) next[g.id] = now;
+            }
+            return next;
+          });
+        }
         if (!silent) {
           const withCovers = updated.filter((g) => !!g.cover_full_path).length;
           const withGenres = updated.filter((g) => !!g.genre).length;
@@ -319,6 +328,12 @@ export const App: React.FC = () => {
         setGames((prev) =>
           prev.map((g) => (g.id === updatedGame.id ? updatedGame : g))
         );
+        if (updatedGame.cover_full_path) {
+          setCoverVersions((prev) => ({
+            ...prev,
+            [updatedGame.id]: Date.now(),
+          }));
+        }
       }
     });
 
@@ -690,7 +705,9 @@ export const App: React.FC = () => {
     try {
       const updated = await api.fetchGameMetadata(workspacePath, gameId, settings);
       setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
-      setCoverVersion(Date.now());
+      if (updated.cover_full_path) {
+        setCoverVersions((prev) => ({ ...prev, [updated.id]: Date.now() }));
+      }
       showToast(
         "success",
         updated.metadata_source
@@ -707,7 +724,7 @@ export const App: React.FC = () => {
     try {
       const updated = await api.setGameCover(workspacePath, gameId, imagePath);
       setGames((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
-      setCoverVersion(Date.now());
+      setCoverVersions((prev) => ({ ...prev, [updated.id]: Date.now() }));
       showToast("success", "Capa personalizada salva em .metadata/covers/.");
     } catch (err) {
       showToast("error", String(err));
@@ -1050,7 +1067,7 @@ export const App: React.FC = () => {
           onlyFavorites={onlyFavorites}
           onToggleOnlyFavorites={() => setOnlyFavorites((v) => !v)}
           emulators={emulators}
-          coverVersion={coverVersion}
+          coverVersions={coverVersions}
           density={density}
           visibleColumns={visibleColumns}
           keyboardNavEnabled={
@@ -1085,7 +1102,7 @@ export const App: React.FC = () => {
             game={selectedGame}
             workspacePath={workspacePath}
             emulator={selectedGameEmulator}
-            coverVersion={coverVersion}
+            coverVersion={coverVersions[selectedGame.id] ?? 0}
             onClose={() => setSelectedGameId(null)}
             onPlay={handleLaunchGame}
             onOpenEmulators={() => setEmulatorsOpen(true)}

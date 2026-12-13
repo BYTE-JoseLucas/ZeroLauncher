@@ -47,7 +47,7 @@ interface GameListProps {
   onlyFavorites: boolean;
   onToggleOnlyFavorites: () => void;
   emulators: EmulatorStatus[];
-  coverVersion: number;
+  coverVersions: Record<string, number>;
   density: ListDensity;
   visibleColumns: VisibleColumnsMap;
   keyboardNavEnabled: boolean;
@@ -108,7 +108,7 @@ const PLATFORM_THUMB_GRADIENTS: Record<string, [string, string]> = {
   xbox360: ["#65a30d", "#14532d"],
 };
 
-export const GameList: React.FC<GameListProps> = ({
+const GameListComponent: React.FC<GameListProps> = ({
   games,
   totalGamesInLibrary,
   selectedConsole,
@@ -116,7 +116,7 @@ export const GameList: React.FC<GameListProps> = ({
   onlyFavorites,
   onToggleOnlyFavorites,
   emulators,
-  coverVersion,
+  coverVersions,
   density,
   visibleColumns,
   keyboardNavEnabled,
@@ -155,8 +155,21 @@ export const GameList: React.FC<GameListProps> = ({
   }, [emulators]);
 
   useEffect(() => {
-    setFailedCovers({});
-  }, [coverVersion]);
+    setFailedCovers((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      let changed = false;
+      const next: Record<string, true> = {};
+      for (const id of keys) {
+        if (coverVersions[id] !== undefined) {
+          changed = true;
+        } else {
+          next[id] = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [coverVersions]);
 
   // Close row actions menu on outside click, Escape, or scroll
   useEffect(() => {
@@ -255,6 +268,14 @@ export const GameList: React.FC<GameListProps> = ({
     });
     return list;
   }, [games, sortBy, sortDir]);
+
+  const romMetaById = useMemo(() => {
+    const map: Record<string, ReturnType<typeof parseRomFilenameMeta>> = {};
+    for (const game of sortedGames) {
+      map[game.id] = parseRomFilenameMeta(game.rom_filename);
+    }
+    return map;
+  }, [sortedGames]);
 
   // Reset or clamp selection when list changes
   useEffect(() => {
@@ -652,11 +673,11 @@ export const GameList: React.FC<GameListProps> = ({
                   const meta = getConsoleMeta(game.console_id);
                   const coverSrc = getCoverImageUrl(
                     game.cover_full_path,
-                    coverVersion
+                    coverVersions[game.id]
                   );
                   const showCover =
                     Boolean(coverSrc) && !failedCovers[game.id];
-                  const romMeta = parseRomFilenameMeta(game.rom_filename);
+                  const romMeta = romMetaById[game.id];
                   const subtitleParts = [
                     romMeta.format,
                     romMeta.version ?? game.release_year,
@@ -1181,3 +1202,5 @@ export const GameList: React.FC<GameListProps> = ({
     </div>
   );
 };
+
+export const GameList = React.memo(GameListComponent);

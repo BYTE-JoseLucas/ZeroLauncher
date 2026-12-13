@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import appLogo from "@/assets/logo.png";
+import appLogo from "@/assets/logo.webp";
 import { pickFolderDialog } from "@/services/api";
 
 interface WelcomeScreenProps {

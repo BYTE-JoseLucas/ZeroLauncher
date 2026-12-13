@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
-import appLogo from "@/assets/logo.png";
+import appLogo from "@/assets/logo.webp";
 import { cn } from "@/lib/utils";
 import type { ConsoleFilter } from "@/types";
 

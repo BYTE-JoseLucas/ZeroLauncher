@@ -6,12 +6,17 @@ use crate::workspace::{
     covers_dir, hydrate_game_paths, load_library_cache, metadata_dir, save_library_cache,
 };
 use chrono::{Duration as ChronoDuration, Utc};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tokio::sync::Mutex as AsyncMutex;
+
+const METADATA_SCRAPE_CONCURRENCY: usize = 4;
 
 #[derive(Debug, Default)]
 struct ScrapedMetadata {
@@ -719,24 +724,29 @@ async fn query_libretro_secondary_art(
     game: &GameEntry,
     emu: &EmulatorCatalogEntry,
     github_token: &str,
-    extra_indices: &mut HashMap<String, Option<Vec<String>>>,
+    extra_indices: &AsyncMutex<HashMap<String, Option<Vec<String>>>>,
 ) -> Option<ScrapedMetadata> {
     // 1. For SNES `BS ` Broadcast Satellaview ROMs, try the Satellaview boxarts repo first
     if emu.id == "snes" && game.clean_title.to_lowercase().starts_with("bs ") {
         let sat_key = "satellaview-boxarts".to_string();
-        if !extra_indices.contains_key(&sat_key) {
-            let idx = load_or_fetch_libretro_folder_index(
-                client,
-                workspace,
-                &sat_key,
-                "Nintendo_-_Satellaview",
-                "Named_Boxarts",
-                github_token,
-            )
-            .await;
-            extra_indices.insert(sat_key.clone(), idx);
-        }
-        if let Some(Some(files)) = extra_indices.get(&sat_key) {
+        let cached = { extra_indices.lock().await.get(&sat_key).cloned() };
+        let sat_files = match cached {
+            Some(entry) => entry,
+            None => {
+                let idx = load_or_fetch_libretro_folder_index(
+                    client,
+                    workspace,
+                    &sat_key,
+                    "Nintendo_-_Satellaview",
+                    "Named_Boxarts",
+                    github_token,
+                )
+                .await;
+                let mut guard = extra_indices.lock().await;
+                guard.entry(sat_key).or_insert_with(|| idx).clone()
+            }
+        };
+        if let Some(ref files) = sat_files {
             let trimmed_bs = game
                 .clean_title
                 .trim_start_matches("BS ")
@@ -757,20 +767,25 @@ async fn query_libretro_secondary_art(
     let system_name = emu.libretro_system_name.as_deref()?;
     let repo = libretro_repo_name(system_name);
     let titles_key = format!("{}-titles", emu.id);
-    if !extra_indices.contains_key(&titles_key) {
-        let idx = load_or_fetch_libretro_folder_index(
-            client,
-            workspace,
-            &titles_key,
-            &repo,
-            "Named_Titles",
-            github_token,
-        )
-        .await;
-        extra_indices.insert(titles_key.clone(), idx);
-    }
+    let cached = { extra_indices.lock().await.get(&titles_key).cloned() };
+    let title_files = match cached {
+        Some(entry) => entry,
+        None => {
+            let idx = load_or_fetch_libretro_folder_index(
+                client,
+                workspace,
+                &titles_key,
+                &repo,
+                "Named_Titles",
+                github_token,
+            )
+            .await;
+            let mut guard = extra_indices.lock().await;
+            guard.entry(titles_key).or_insert_with(|| idx).clone()
+        }
+    };
 
-    if let Some(Some(files)) = extra_indices.get(&titles_key) {
+    if let Some(ref files) = title_files {
         if let Some(matched) =
             find_best_libretro_match(files, &game.rom_filename, &game.clean_title)
         {
@@ -1426,7 +1441,7 @@ async fn scrape_and_download_cascade(
     emu: &EmulatorCatalogEntry,
     settings: &MetadataSettings,
     libretro_boxart_index: Option<&[String]>,
-    extra_indices: &mut HashMap<String, Option<Vec<String>>>,
+    extra_indices: &AsyncMutex<HashMap<String, Option<Vec<String>>>>,
     need_cover: bool,
     need_text_meta: bool,
 ) -> (Option<ScrapedMetadata>, Option<String>) {
@@ -1566,7 +1581,7 @@ pub async fn fetch_metadata_for_game(
 
     let libretro_index =
         load_or_fetch_libretro_index(&client, workspace, emu, &settings.github_token).await;
-    let mut extra_indices = HashMap::new();
+    let extra_indices = AsyncMutex::new(HashMap::new());
 
     let (scraped_opt, downloaded_cover) = scrape_and_download_cascade(
         &client,
@@ -1575,7 +1590,7 @@ pub async fn fetch_metadata_for_game(
         emu,
         settings,
         libretro_index.as_deref(),
-        &mut extra_indices,
+        &extra_indices,
         true,
         true,
     )
@@ -1647,11 +1662,10 @@ pub async fn fetch_missing_metadata_batch(
         .collect();
 
     // Preload Libretro boxart index once per distinct console present in target games
-    let mut libretro_indices: HashMap<String, Option<Vec<String>>> = HashMap::new();
-    let mut extra_indices: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    let mut libretro_indices_map: HashMap<String, Option<Vec<String>>> = HashMap::new();
     for &idx in &target_indices {
         let console_id = cache.games[idx].console_id.clone();
-        if libretro_indices.contains_key(&console_id) {
+        if libretro_indices_map.contains_key(&console_id) {
             continue;
         }
         let fetched = if let Some(emu) = catalog.emulators.iter().find(|e| e.id == console_id) {
@@ -1659,46 +1673,67 @@ pub async fn fetch_missing_metadata_batch(
         } else {
             None
         };
-        libretro_indices.insert(console_id, fetched);
+        libretro_indices_map.insert(console_id, fetched);
     }
 
-    let total = target_indices.len();
+    let libretro_indices = Arc::new(libretro_indices_map);
+    let extra_indices: Arc<AsyncMutex<HashMap<String, Option<Vec<String>>>>> =
+        Arc::new(AsyncMutex::new(HashMap::new()));
+
+    let jobs: Vec<(usize, GameEntry, EmulatorCatalogEntry, bool, bool)> = target_indices
+        .into_iter()
+        .filter_map(|idx| {
+            let snapshot = cache.games[idx].clone();
+            let emu = catalog
+                .emulators
+                .iter()
+                .find(|e| e.id == snapshot.console_id)?
+                .clone();
+            let need_cover = snapshot.cover_file.is_none()
+                || snapshot.cover_full_path.is_none()
+                || !only_missing;
+            let need_text_meta = snapshot.genre.is_none() || !only_missing;
+            Some((idx, snapshot, emu, need_cover, need_text_meta))
+        })
+        .collect();
+
+    let total = jobs.len();
+    let mut completed: usize = 0;
     let mut dirty_since_save: usize = 0;
 
-    for (pos, idx) in target_indices.into_iter().enumerate() {
-        let snapshot = cache.games[idx].clone();
-        let Some(emu) = catalog
-            .emulators
-            .iter()
-            .find(|e| e.id == snapshot.console_id)
-        else {
-            continue;
-        };
+    let mut results_stream = stream::iter(jobs)
+        .map(|(idx, snapshot, emu, need_cover, need_text_meta)| {
+            let client = client.clone();
+            let ws = workspace.to_path_buf();
+            let settings = settings.clone();
+            let libretro_indices = Arc::clone(&libretro_indices);
+            let extra_indices = Arc::clone(&extra_indices);
+            async move {
+                let index_slice = libretro_indices
+                    .get(&snapshot.console_id)
+                    .and_then(|opt| opt.as_deref());
+                let (scraped_opt, downloaded_cover) = scrape_and_download_cascade(
+                    &client,
+                    &ws,
+                    &snapshot,
+                    &emu,
+                    &settings,
+                    index_slice,
+                    &extra_indices,
+                    need_cover,
+                    need_text_meta,
+                )
+                .await;
+                (idx, snapshot, scraped_opt, downloaded_cover)
+            }
+        })
+        .buffer_unordered(METADATA_SCRAPE_CONCURRENCY);
 
-        let index_slice = libretro_indices
-            .get(&snapshot.console_id)
-            .and_then(|opt| opt.as_deref());
-
-        let need_cover =
-            snapshot.cover_file.is_none() || snapshot.cover_full_path.is_none() || !only_missing;
-        let need_text_meta = snapshot.genre.is_none() || !only_missing;
-
+    while let Some((idx, snapshot, scraped_opt, downloaded_cover)) = results_stream.next().await {
+        completed += 1;
         let mut found = false;
         let mut source = None;
         let mut updated_game: Option<GameEntry> = None;
-
-        let (scraped_opt, downloaded_cover) = scrape_and_download_cascade(
-            &client,
-            workspace,
-            &snapshot,
-            emu,
-            settings,
-            index_slice,
-            &mut extra_indices,
-            need_cover,
-            need_text_meta,
-        )
-        .await;
 
         if let Some(scraped) = scraped_opt {
             let target = &mut cache.games[idx];
@@ -1754,7 +1789,7 @@ pub async fn fetch_missing_metadata_batch(
         let _ = app.emit(
             "metadata-scrape-progress",
             MetadataProgressEvent {
-                current: pos + 1,
+                current: completed,
                 total,
                 game_id: snapshot.id,
                 game_title: snapshot.title,
