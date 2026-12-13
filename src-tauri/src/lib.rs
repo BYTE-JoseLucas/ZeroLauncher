@@ -17,9 +17,44 @@ use models::{
     SunshineStatus, UpdateGamePayload, WorkspaceStatus,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use sunshine::SunshineManager;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
+
+#[derive(Default)]
+struct ActiveWorkspace(Mutex<Option<PathBuf>>);
+
+impl ActiveWorkspace {
+    fn set(&self, path: PathBuf) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some(path);
+        }
+    }
+
+    fn get(&self) -> Option<PathBuf> {
+        self.0.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+fn validate_external_http_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| "URL externa inválida.".to_string())?;
+    match parsed.scheme() {
+        "https" | "http" => Ok(parsed.to_string()),
+        scheme => Err(format!(
+            "Esquema de URL '{}' não permitido. Apenas HTTP/HTTPS são aceitos.",
+            scheme
+        )),
+    }
+}
+
+#[cfg(windows)]
+fn system_windows_binary(relative: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    PathBuf::from(root).join(relative)
+}
 
 fn allow_workspace_covers(app: &AppHandle, ws: &Path) {
     let dir = workspace::covers_dir(ws);
@@ -27,26 +62,48 @@ fn allow_workspace_covers(app: &AppHandle, ws: &Path) {
 }
 
 #[tauri::command]
-fn validate_workspace(app: AppHandle, workspace_path: String) -> Result<WorkspaceStatus, String> {
+fn validate_workspace(
+    app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<WorkspaceStatus, String> {
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
-    workspace::validate_workspace(&workspace_path)
+    let res = workspace::validate_workspace(&workspace_path)?;
+    if res.valid {
+        active_ws.set(ws);
+    }
+    Ok(res)
 }
 
 #[tauri::command]
-fn create_workspace(app: AppHandle, workspace_path: String) -> Result<WorkspaceStatus, String> {
-    let res = workspace::create_workspace(&workspace_path);
+fn create_workspace(
+    app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<WorkspaceStatus, String> {
+    let res = workspace::create_workspace(&workspace_path)?;
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
-    res
+    if res.valid {
+        active_ws.set(ws);
+    }
+    Ok(res)
 }
 
 #[tauri::command]
-fn load_workspace(app: AppHandle, workspace_path: String) -> Result<WorkspaceStatus, String> {
-    let res = workspace::load_workspace(&workspace_path);
+fn load_workspace(
+    app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<WorkspaceStatus, String> {
+    let res = workspace::load_workspace(&workspace_path)?;
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
-    res
+    if res.valid {
+        active_ws.set(ws);
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -149,6 +206,7 @@ async fn install_emulator(
 
 #[tauri::command]
 fn reconfigure_saves(workspace_path: String, emulator_id: String) -> Result<(), String> {
+    workspace::validate_console_id(&emulator_id)?;
     let ws = PathBuf::from(&workspace_path);
     let emu_dir = workspace::emulators_dir(&ws).join(&emulator_id);
     if !emu_dir.is_dir() {
@@ -263,9 +321,10 @@ fn get_game_save_info(
     workspace_path: String,
     console_id: String,
     rom_filename: String,
-) -> GameSaveInfo {
+) -> Result<GameSaveInfo, String> {
+    workspace::validate_console_id(&console_id)?;
     let ws = PathBuf::from(&workspace_path);
-    saves::get_game_save_info(&ws, &console_id, &rom_filename)
+    Ok(saves::get_game_save_info(&ws, &console_id, &rom_filename))
 }
 
 #[tauri::command]
@@ -276,6 +335,7 @@ fn get_game_addons(
     rom_filename: String,
     rom_full_path: String,
 ) -> Result<GameAddonsReport, String> {
+    workspace::validate_console_id(&console_id)?;
     let ws = PathBuf::from(&workspace_path);
     if console_id == "switch" {
         saves::sync_switch_mods(&ws);
@@ -407,10 +467,19 @@ async fn open_emulator_gui(
 }
 
 #[tauri::command]
-fn open_path_in_explorer(path: String) -> Result<(), String> {
+fn open_path_in_explorer(
+    active_ws: State<'_, ActiveWorkspace>,
+    path: String,
+) -> Result<(), String> {
+    let ws = active_ws
+        .get()
+        .ok_or_else(|| "Nenhuma biblioteca ativa carregada.".to_string())?;
     let target = PathBuf::from(&path);
+    if !workspace::is_path_within_workspace(&ws, &target) {
+        return Err("Acesso negado: o caminho precisa estar dentro da pasta da biblioteca ativa.".to_string());
+    }
     if !target.exists() {
-        // If user clicks a managed folder before it exists on disk, create it cleanly
+        // If user clicks a managed folder inside the workspace before it exists on disk, create it cleanly
         if target.extension().is_none() {
             let _ = std::fs::create_dir_all(&target);
         }
@@ -420,13 +489,14 @@ fn open_path_in_explorer(path: String) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
+        let explorer = system_windows_binary("explorer.exe");
         if target.is_file() {
-            std::process::Command::new("explorer")
+            std::process::Command::new(&explorer)
                 .arg(format!("/select,{}", target.display()))
                 .spawn()
                 .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
         } else {
-            std::process::Command::new("explorer")
+            std::process::Command::new(&explorer)
                 .arg(&target)
                 .spawn()
                 .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
@@ -528,14 +598,16 @@ async fn install_vigembus(github_token: Option<String>) -> Result<String, String
 
 #[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let safe_url = validate_external_http_url(&url)?;
     app.opener()
-        .open_url(&url, None::<&str>)
-        .map_err(|e| format!("Erro ao abrir URL '{}': {}", url, e))
+        .open_url(&safe_url, None::<&str>)
+        .map_err(|e| format!("Erro ao abrir URL '{}': {}", safe_url, e))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ActiveWorkspace::default())
         .manage(EmbedManager::new())
         .manage(SunshineManager::new())
         .plugin(tauri_plugin_dialog::init())
@@ -603,4 +675,19 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar ZeroLauncher");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_external_http_url_blocks_unsafe_schemes() {
+        assert!(validate_external_http_url("https://localhost:47990").is_ok());
+        assert!(validate_external_http_url("http://127.0.0.1:47990").is_ok());
+        assert!(validate_external_http_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(validate_external_http_url("javascript:alert(1)").is_err());
+        assert!(validate_external_http_url("ms-msdt:/id").is_err());
+        assert!(validate_external_http_url(r"\\attacker\share\payload.exe").is_err());
+    }
 }

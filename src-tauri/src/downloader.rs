@@ -63,6 +63,25 @@ fn build_http_client(github_token: Option<&str>) -> Result<reqwest::Client, Stri
         .map_err(|e| format!("Erro ao inicializar cliente HTTP: {}", e))
 }
 
+pub fn sanitize_archive_filename(raw: &str) -> String {
+    let base = raw
+        .split('?')
+        .next()
+        .unwrap_or("emulator.zip")
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("emulator.zip");
+    let cleaned: String = base
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." || cleaned.contains("..") {
+        "emulator.zip".to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// Resolves the latest Windows x64 download URL and version for an emulator entry.
 pub async fn resolve_latest_release(
     entry: &EmulatorCatalogEntry,
@@ -71,14 +90,13 @@ pub async fn resolve_latest_release(
     if let Some(ref direct_url) = entry.download_url {
         let trimmed = direct_url.trim();
         if !trimmed.is_empty() {
-            let filename = trimmed
-                .rsplit('/')
-                .next()
-                .unwrap_or("emulator.zip")
-                .split('?')
-                .next()
-                .unwrap_or("emulator.zip")
-                .to_string();
+            if !trimmed.starts_with("https://") {
+                return Err(format!(
+                    "URL de download insegura (requer HTTPS) para {}.",
+                    entry.name
+                ));
+            }
+            let filename = sanitize_archive_filename(trimmed);
             return Ok(ResolvedRelease {
                 version: entry
                     .latest_version
@@ -347,8 +365,25 @@ fn extract_zip_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String
 }
 
 fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
-    sevenz_rust::decompress_file(archive_path, dst_dir)
-        .map_err(|e| format!("Erro ao extrair arquivo .7z: {}", e))
+    use std::path::Component;
+
+    let dst_root = dst_dir.to_path_buf();
+    sevenz_rust::decompress_file_with_extract_fn(archive_path, dst_dir, |entry, reader, dest| {
+        // Protect against Zip-Slip / path traversal inside untrusted .7z archives
+        let rel = Path::new(entry.name());
+        let safe = !rel.as_os_str().is_empty()
+            && rel
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+        if !safe || !dest.starts_with(&dst_root) {
+            return Err(sevenz_rust::Error::other(format!(
+                "Caminho inseguro no arquivo .7z: '{}'",
+                entry.name()
+            )));
+        }
+        sevenz_rust::default_entry_extract_fn(entry, reader, dest)
+    })
+    .map_err(|e| format!("Erro ao extrair arquivo .7z: {}", e))
 }
 
 fn copy_dir_overlay(src: &Path, dst: &Path) -> Result<(), String> {
@@ -390,6 +425,14 @@ pub fn find_emulator_executable(
     entry: &EmulatorCatalogEntry,
 ) -> Option<PathBuf> {
     if !emu_dir.is_dir() {
+        return None;
+    }
+
+    if entry.executable_name.is_empty()
+        || entry.executable_name.contains('/')
+        || entry.executable_name.contains('\\')
+        || entry.executable_name.contains("..")
+    {
         return None;
     }
 
@@ -488,7 +531,8 @@ pub async fn install_or_update_emulator(
     ));
     fs::create_dir_all(&temp_root).map_err(|e| e.to_string())?;
 
-    let archive_path = temp_root.join(&resolved.filename);
+    let safe_filename = sanitize_archive_filename(&resolved.filename);
+    let archive_path = temp_root.join(&safe_filename);
     let mut out_file = File::create(&archive_path)
         .map_err(|e| format!("Erro ao criar arquivo temporário: {}", e))?;
 
@@ -692,4 +736,23 @@ pub fn launch_game_process(
     save_library_cache(workspace, &cache)?;
 
     Ok((child, game_snapshot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_archive_filename_strips_traversal() {
+        assert_eq!(
+            sanitize_archive_filename("https://example.com/a/b/snes9x-1.63.zip?dl=1"),
+            "snes9x-1.63.zip"
+        );
+        assert_eq!(
+            sanitize_archive_filename("../../../evil.exe"),
+            "evil.exe"
+        );
+        assert_eq!(sanitize_archive_filename(".."), "emulator.zip");
+        assert_eq!(sanitize_archive_filename(""), "emulator.zip");
+    }
 }

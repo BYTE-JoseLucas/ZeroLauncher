@@ -53,6 +53,78 @@ pub fn console_dir(workspace: &Path, console_id: &str) -> PathBuf {
     workspace.join(console_id)
 }
 
+/// Validates that a `console_id` / `emulator_id` received from IPC or a remote catalog
+/// is a safe single-segment identifier (`^[a-z0-9_]{1,32}$`) with zero path traversal risk.
+pub fn validate_console_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 32
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(format!("Identificador de console inválido: '{}'.", id));
+    }
+    Ok(())
+}
+
+/// Verifies that `candidate` stays strictly within `workspace` (resolving symlinks on
+/// existing ancestors and rejecting any `..` traversal components).
+pub fn is_path_within_workspace(workspace: &Path, candidate: &Path) -> bool {
+    use std::path::Component;
+
+    let ws_canon = match fs::canonicalize(workspace) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+
+    // Walk up candidate until we hit an existing ancestor we can canonicalize,
+    // collecting trailing non-existent components and rejecting any `..`.
+    let mut existing = candidate.to_path_buf();
+    let mut pending_parts: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(|n| n.to_os_string()) else {
+            return false;
+        };
+        pending_parts.push(name);
+        if !existing.pop() {
+            return false;
+        }
+    }
+
+    for comp in candidate.components() {
+        if matches!(comp, Component::ParentDir) {
+            return false;
+        }
+    }
+
+    let Ok(anc_canon) = fs::canonicalize(&existing) else {
+        return false;
+    };
+    let mut reconstructed = anc_canon;
+    for part in pending_parts.into_iter().rev() {
+        reconstructed.push(part);
+    }
+
+    let norm_ws = ws_canon
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_lowercase();
+    let norm_cand = reconstructed
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_lowercase();
+
+    if norm_cand == norm_ws {
+        return true;
+    }
+    let prefix = if norm_ws.ends_with('\\') || norm_ws.ends_with('/') {
+        norm_ws
+    } else {
+        format!("{}\\", norm_ws)
+    };
+    norm_cand.starts_with(&prefix)
+}
+
 pub fn console_games_dir(workspace: &Path, console_id: &str) -> PathBuf {
     console_dir(workspace, console_id).join("games")
 }
@@ -528,6 +600,43 @@ mod tests {
         let restored = scanned.games.iter().find(|g| g.id == game_id).unwrap();
         assert_eq!(restored.play_time_seconds, 425);
         assert_eq!(restored.play_count, 1);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_validate_console_id_rejects_traversal() {
+        assert!(validate_console_id("snes").is_ok());
+        assert!(validate_console_id("switch_eden").is_ok());
+        assert!(validate_console_id("3ds").is_ok());
+        assert!(validate_console_id("").is_err());
+        assert!(validate_console_id("../etc").is_err());
+        assert!(validate_console_id("a/b").is_err());
+        assert!(validate_console_id("a\\b").is_err());
+        assert!(validate_console_id("Switch").is_err());
+        assert!(validate_console_id(".hidden").is_err());
+    }
+
+    #[test]
+    fn test_is_path_within_workspace_blocks_escape() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_test_scope_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let inside_existing = tmp.join("snes").join("saves");
+        fs::create_dir_all(&inside_existing).unwrap();
+
+        assert!(is_path_within_workspace(&tmp, &tmp));
+        assert!(is_path_within_workspace(&tmp, &inside_existing));
+        assert!(is_path_within_workspace(
+            &tmp,
+            &tmp.join("switch").join("mods")
+        ));
+        assert!(!is_path_within_workspace(
+            &tmp,
+            &tmp.join("..").join("Windows")
+        ));
+        assert!(!is_path_within_workspace(&tmp, Path::new(r"C:\Windows")));
 
         let _ = fs::remove_dir_all(&tmp);
     }
