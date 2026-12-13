@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { CheckCircle2, AlertTriangle, Info, Loader2, Sparkles } from "lucide-react";
 import { WelcomeScreen } from "@/components/WelcomeScreen";
@@ -11,16 +20,29 @@ import {
 } from "@/components/TopBar";
 import { CONSOLE_ORDER } from "@/components/ConsoleIcon";
 import { GameList } from "@/components/GameList";
-import { GameDetailModal } from "@/components/GameDetailModal";
-import { GameAddonsModal } from "@/components/GameAddonsModal";
-import { EmulatorsDrawer } from "@/components/EmulatorsDrawer";
-import { SettingsModal } from "@/components/SettingsModal";
-import { ControlsModal } from "@/components/ControlsModal";
-import { SunshineModal } from "@/components/SunshineModal";
 import {
   EMBEDDED_TOP_BAR_HEIGHT,
   EmbeddedGameBar,
 } from "@/components/EmbeddedGameBar";
+
+const GameDetailModal = lazy(() =>
+  import("@/components/GameDetailModal").then((m) => ({ default: m.GameDetailModal }))
+);
+const GameAddonsModal = lazy(() =>
+  import("@/components/GameAddonsModal").then((m) => ({ default: m.GameAddonsModal }))
+);
+const EmulatorsDrawer = lazy(() =>
+  import("@/components/EmulatorsDrawer").then((m) => ({ default: m.EmulatorsDrawer }))
+);
+const SettingsModal = lazy(() =>
+  import("@/components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
+const ControlsModal = lazy(() =>
+  import("@/components/ControlsModal").then((m) => ({ default: m.ControlsModal }))
+);
+const SunshineModal = lazy(() =>
+  import("@/components/SunshineModal").then((m) => ({ default: m.SunshineModal }))
+);
 import { useGamepadNavigation } from "@/hooks/useGamepadNavigation";
 import {
   api,
@@ -109,6 +131,8 @@ export const App: React.FC = () => {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const workspacePathRef = useRef<string | null>(workspacePath);
+  workspacePathRef.current = workspacePath;
 
   const showToast = useCallback((kind: ToastMessage["kind"], text: string) => {
     if (toastTimerRef.current) {
@@ -233,76 +257,76 @@ export const App: React.FC = () => {
     };
   }, [refreshLibraryData, runBatchScrape]);
 
-  // Subscribe to Tauri real-time download & metadata scraping events
+  // Subscribe to Tauri real-time download, metadata, session & playtime events (safe async cleanup)
   useEffect(() => {
-    const unlistenDownload = listen<DownloadProgressEvent>(
-      "emulator-download-progress",
-      (event) => {
-        const payload = event.payload;
-        setDownloads((prev) => ({ ...prev, [payload.emulator_id]: payload }));
-      }
-    );
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
 
-    const unlistenScrape = listen<MetadataProgressEvent>(
-      "metadata-scrape-progress",
-      (event) => {
-        const payload = event.payload;
-        setScrapeProgress(payload);
-        if (payload.updated_game) {
-          const updatedGame = payload.updated_game;
-          setGames((prev) =>
-            prev.map((g) => (g.id === updatedGame.id ? updatedGame : g))
-          );
-        }
-      }
-    );
-
-    const unlistenSession = listen<GameSessionEvent>(
-      "game-session-event",
-      (event) => {
-        const payload = event.payload;
-        if (payload.status === "launching") {
-          setSessionPhase("launching");
-          setSessionStatusMsg(payload.message);
-        } else if (payload.status === "embedded") {
-          setSessionPhase("embedded");
-          setSessionStatusMsg(null);
-          setActiveSession((prev) =>
-            prev ? { ...prev, fullscreen: payload.fullscreen } : prev
-          );
+    const register = <T,>(event: string, handler: (payload: T) => void) => {
+      listen<T>(event, (ev) => {
+        if (!disposed) handler(ev.payload);
+      }).then((fn) => {
+        if (disposed) {
+          fn();
         } else {
-          // "ended" | "detached" | "fallback"
-          setActiveSession(null);
-          setSessionPhase("launching");
-          setSessionStatusMsg(null);
-          if (payload.message) {
-            showToast("info", payload.message);
-          }
+          unlisteners.push(fn);
         }
-      }
-    );
+      });
+    };
 
-    const unlistenPlaytime = listen<string>(
-      "game-playtime-updated",
-      () => {
-        if (workspacePath) {
-          api
-            .getCachedGames(workspacePath)
-            .then((refreshed) => setGames(refreshed))
-            .catch(() => {
-              // ignore silent refresh error
-            });
+    register<DownloadProgressEvent>("emulator-download-progress", (payload) => {
+      setDownloads((prev) => ({ ...prev, [payload.emulator_id]: payload }));
+    });
+
+    register<MetadataProgressEvent>("metadata-scrape-progress", (payload) => {
+      setScrapeProgress(payload);
+      if (payload.updated_game) {
+        const updatedGame = payload.updated_game;
+        setGames((prev) =>
+          prev.map((g) => (g.id === updatedGame.id ? updatedGame : g))
+        );
+      }
+    });
+
+    register<GameSessionEvent>("game-session-event", (payload) => {
+      if (payload.status === "launching") {
+        setSessionPhase("launching");
+        setSessionStatusMsg(payload.message);
+      } else if (payload.status === "embedded") {
+        setSessionPhase("embedded");
+        setSessionStatusMsg(null);
+        setActiveSession((prev) =>
+          prev ? { ...prev, fullscreen: payload.fullscreen } : prev
+        );
+      } else {
+        setActiveSession(null);
+        setSessionPhase("launching");
+        setSessionStatusMsg(null);
+        if (payload.message) {
+          showToast("info", payload.message);
         }
       }
-    );
+    });
+
+    register<string>("game-playtime-updated", () => {
+      const ws = workspacePathRef.current;
+      if (ws) {
+        api
+          .getCachedGames(ws)
+          .then((refreshed) => setGames(refreshed))
+          .catch(() => {
+            // ignore silent refresh error
+          });
+      }
+    });
 
     return () => {
-      unlistenDownload.then((fn) => fn());
-      unlistenScrape.then((fn) => fn());
-      unlistenSession.then((fn) => fn());
-      unlistenPlaytime.then((fn) => fn());
+      disposed = true;
+      for (const fn of unlisteners) {
+        fn();
+      }
     };
-  }, [showToast, workspacePath]);
+  }, [showToast]);
 
   // Global keyboard shortcuts: `/` focuses search, `Escape` clears search
   useEffect(() => {
@@ -740,8 +764,18 @@ export const App: React.FC = () => {
     }
   }, [selectedConsole, visibleConsoleTabs]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const emulatorNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const e of emulators) {
+      map.set(e.entry.id, e.entry.name);
+    }
+    return map;
+  }, [emulators]);
+
   const filteredGames = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return games.filter((g) => {
       if (selectedConsole !== "all" && g.console_id !== selectedConsole) {
         return false;
@@ -750,14 +784,13 @@ export const App: React.FC = () => {
         return false;
       }
       if (q.length > 0) {
-        const emuName =
-          emulators.find((e) => e.entry.id === g.console_id)?.entry.name ?? "";
+        const emuName = emulatorNameById.get(g.console_id) ?? "";
         const hay = `${g.title} ${g.clean_title} ${g.rom_filename} ${g.genre ?? ""} ${emuName} ${g.console_id}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
-  }, [games, selectedConsole, onlyFavorites, searchQuery, emulators]);
+  }, [games, selectedConsole, onlyFavorites, deferredSearchQuery, emulatorNameById]);
 
   const selectedGame = useMemo(
     () => games.find((g) => g.id === selectedGameId) ?? null,
@@ -1011,88 +1044,102 @@ export const App: React.FC = () => {
         />
       </main>
 
-      {/* Modals & Drawers */}
-      <GameDetailModal
-        game={selectedGame}
-        workspacePath={workspacePath}
-        emulator={selectedGameEmulator}
-        coverVersion={coverVersion}
-        onClose={() => setSelectedGameId(null)}
-        onPlay={handleLaunchGame}
-        onOpenEmulators={() => setEmulatorsOpen(true)}
-        onOpenFolder={handleOpenFolder}
-        onViewAddons={(g) => {
-          setSelectedGameId(null);
-          setAddonsGameId(g.id);
-        }}
-        onSaveMetadata={handleSaveGameMetadata}
-        onFetchOnlineMetadata={handleFetchSingleMetadata}
-        onChangeLocalCover={handleChangeLocalCover}
-      />
+      {/* Modals & Drawers (lazy-loaded on demand to keep initial JS chunk lean) */}
+      <Suspense fallback={null}>
+        {selectedGame && (
+          <GameDetailModal
+            game={selectedGame}
+            workspacePath={workspacePath}
+            emulator={selectedGameEmulator}
+            coverVersion={coverVersion}
+            onClose={() => setSelectedGameId(null)}
+            onPlay={handleLaunchGame}
+            onOpenEmulators={() => setEmulatorsOpen(true)}
+            onOpenFolder={handleOpenFolder}
+            onViewAddons={(g) => {
+              setSelectedGameId(null);
+              setAddonsGameId(g.id);
+            }}
+            onSaveMetadata={handleSaveGameMetadata}
+            onFetchOnlineMetadata={handleFetchSingleMetadata}
+            onChangeLocalCover={handleChangeLocalCover}
+          />
+        )}
 
-      <GameAddonsModal
-        game={addonsGame}
-        workspacePath={workspacePath}
-        emulator={addonsGameEmulator}
-        onClose={() => setAddonsGameId(null)}
-        onOpenFolder={handleOpenFolder}
-        onSyncEmulator={handleReconfigureSaves}
-      />
+        {addonsGame && (
+          <GameAddonsModal
+            game={addonsGame}
+            workspacePath={workspacePath}
+            emulator={addonsGameEmulator}
+            onClose={() => setAddonsGameId(null)}
+            onOpenFolder={handleOpenFolder}
+            onSyncEmulator={handleReconfigureSaves}
+          />
+        )}
 
-      <EmulatorsDrawer
-        open={emulatorsOpen}
-        onClose={() => setEmulatorsOpen(false)}
-        emulators={emulators}
-        downloads={downloads}
-        releaseChecks={releaseChecks}
-        onInstallOrUpdate={handleInstallEmulator}
-        onCheckAllUpdates={handleCheckAllUpdates}
-        onReconfigureSaves={handleReconfigureSaves}
-        onOpenEmulatorGui={handleOpenEmulatorGui}
-        onRefreshStatus={async () => {
-          if (workspacePath) {
-            await refreshLibraryData(workspacePath, settings);
-            showToast("info", "Status dos emuladores e BIOS/keys atualizado.");
-          }
-        }}
-        onOpenFolder={handleOpenFolder}
-      />
+        {emulatorsOpen && (
+          <EmulatorsDrawer
+            open={emulatorsOpen}
+            onClose={() => setEmulatorsOpen(false)}
+            emulators={emulators}
+            downloads={downloads}
+            releaseChecks={releaseChecks}
+            onInstallOrUpdate={handleInstallEmulator}
+            onCheckAllUpdates={handleCheckAllUpdates}
+            onReconfigureSaves={handleReconfigureSaves}
+            onOpenEmulatorGui={handleOpenEmulatorGui}
+            onRefreshStatus={async () => {
+              if (workspacePath) {
+                await refreshLibraryData(workspacePath, settings);
+                showToast("info", "Status dos emuladores e BIOS/keys atualizado.");
+              }
+            }}
+            onOpenFolder={handleOpenFolder}
+          />
+        )}
 
-      <SunshineModal
-        open={streamingOpen}
-        onClose={() => setStreamingOpen(false)}
-        workspacePath={workspacePath}
-        githubToken={settings.github_token}
-        status={sunshineStatus}
-        onStatusChange={setSunshineStatus}
-        onOpenFolder={handleOpenFolder}
-        onNotify={showToast}
-      />
+        {streamingOpen && (
+          <SunshineModal
+            open={streamingOpen}
+            onClose={() => setStreamingOpen(false)}
+            workspacePath={workspacePath}
+            githubToken={settings.github_token}
+            status={sunshineStatus}
+            onStatusChange={setSunshineStatus}
+            onOpenFolder={handleOpenFolder}
+            onNotify={showToast}
+          />
+        )}
 
-      <ControlsModal
-        open={controlsOpen}
-        onClose={() => setControlsOpen(false)}
-        workspacePath={workspacePath}
-        config={controllerConfig}
-        onSaveAndApply={handleSaveControllerConfig}
-      />
+        {controlsOpen && (
+          <ControlsModal
+            open={controlsOpen}
+            onClose={() => setControlsOpen(false)}
+            workspacePath={workspacePath}
+            config={controllerConfig}
+            onSaveAndApply={handleSaveControllerConfig}
+          />
+        )}
 
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        workspacePath={workspacePath}
-        settings={settings}
-        scrapeProgress={scrapeProgress}
-        isScrapingAll={isScrapingAll}
-        onSaveSettings={handleSaveSettings}
-        onSwitchWorkspace={(mode, newPath) =>
-          mode === "create"
-            ? handleCreateLibrary(newPath)
-            : handleLoadLibrary(newPath)
-        }
-        onOpenFolder={handleOpenFolder}
-        onScrapeAllMissing={handleScrapeAllMissing}
-      />
+        {settingsOpen && (
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            workspacePath={workspacePath}
+            settings={settings}
+            scrapeProgress={scrapeProgress}
+            isScrapingAll={isScrapingAll}
+            onSaveSettings={handleSaveSettings}
+            onSwitchWorkspace={(mode, newPath) =>
+              mode === "create"
+                ? handleCreateLibrary(newPath)
+                : handleLoadLibrary(newPath)
+            }
+            onOpenFolder={handleOpenFolder}
+            onScrapeAllMissing={handleScrapeAllMissing}
+          />
+        )}
+      </Suspense>
 
       {/* Toast Notification */}
       {toast && (

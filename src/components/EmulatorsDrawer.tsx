@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -189,6 +189,15 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
     setSearchQuery("");
   };
 
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const handleCheckAll = async () => {
@@ -227,7 +236,12 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
       />
 
       {/* Slide-over Drawer Panel */}
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#242838] bg-[#0b0c10] shadow-2xl">
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Gerenciador de Emuladores"
+        className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#242838] bg-[#0b0c10] shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#242838] bg-[#13151d] px-6 py-4">
           <div>
@@ -242,6 +256,8 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
           <button
             type="button"
             onClick={onClose}
+            title="Fechar (Esc)"
+            aria-label="Fechar Gerenciador de Emuladores"
             className="rounded-lg p-1.5 text-[#8b92a8] hover:bg-[#1a1d28] hover:text-[#f3f4f6] cursor-pointer"
           >
             <X className="h-4 w-4" />

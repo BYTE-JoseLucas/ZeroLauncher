@@ -294,7 +294,12 @@ export const SunshineModal: React.FC<SunshineModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#242838] bg-[#0b0c10] text-[#f3f4f6] shadow-2xl">
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Streaming Remoto (Sunshine + Moonlight)"
+        className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#242838] bg-[#0b0c10] text-[#f3f4f6] shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#242838] bg-[#13151d]/80 px-5 py-4">
           <div className="flex items-center gap-3">

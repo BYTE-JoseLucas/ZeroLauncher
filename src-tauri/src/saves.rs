@@ -1132,7 +1132,8 @@ fn xml_escape(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Ensures Cemu `portable/settings.xml` includes `games_path` inside `<GamePaths>`.
+/// Ensures Cemu `portable/settings.xml` includes `games_path` inside `<GamePaths>`,
+/// pruning dead stale `wiiu/games` entries left behind when the library changes drive letters.
 fn upsert_cemu_settings_xml_game_path(existing: &str, games_path: &str) -> String {
     let escaped = xml_escape(games_path);
     let entry_tag = format!("<Entry>{}</Entry>", escaped);
@@ -1142,28 +1143,46 @@ fn upsert_cemu_settings_xml_game_path(existing: &str, games_path: &str) -> Strin
             entry_tag
         );
     }
-    if existing.to_lowercase().contains(&entry_tag.to_lowercase()) {
-        return existing.to_string();
+
+    // Prune stale `<Entry>...wiiu/games</Entry>` lines whose directory no longer exists
+    let cleaned_lines: Vec<&str> = existing
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            if let (Some(start), Some(end)) = (trimmed.find("<Entry>"), trimmed.find("</Entry>")) {
+                let inner = &trimmed[start + 7..end];
+                let norm = inner.replace('\\', "/").to_lowercase();
+                if norm.ends_with("/wiiu/games") && !Path::new(inner).exists() {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    let cleaned = cleaned_lines.join("\r\n");
+
+    if cleaned.to_lowercase().contains(&entry_tag.to_lowercase()) {
+        return cleaned;
     }
-    if let Some(pos) = existing.find("</GamePaths>") {
-        let mut out = String::with_capacity(existing.len() + entry_tag.len() + 16);
-        out.push_str(&existing[..pos]);
+    if let Some(pos) = cleaned.find("</GamePaths>") {
+        let mut out = String::with_capacity(cleaned.len() + entry_tag.len() + 16);
+        out.push_str(&cleaned[..pos]);
         out.push_str("    ");
         out.push_str(&entry_tag);
         out.push_str("\r\n    ");
-        out.push_str(&existing[pos..]);
+        out.push_str(&cleaned[pos..]);
         return out;
     }
-    if let Some(pos) = existing.rfind("</content>") {
-        let mut out = String::with_capacity(existing.len() + entry_tag.len() + 64);
-        out.push_str(&existing[..pos]);
+    if let Some(pos) = cleaned.rfind("</content>") {
+        let mut out = String::with_capacity(cleaned.len() + entry_tag.len() + 64);
+        out.push_str(&cleaned[..pos]);
         out.push_str("    <GamePaths>\r\n        ");
         out.push_str(&entry_tag);
         out.push_str("\r\n    </GamePaths>\r\n");
-        out.push_str(&existing[pos..]);
+        out.push_str(&cleaned[pos..]);
         return out;
     }
-    existing.to_string()
+    cleaned
 }
 
 /// Moves stray battery/savestate files accidentally written inside `<console>/games/`
@@ -1456,7 +1475,17 @@ pub fn configure_emulator_saves(
                     .entry("game_dirs")
                     .or_insert_with(|| serde_json::json!([]));
                 if let Some(arr) = dirs.as_array_mut() {
-                    let already = arr.iter().any(|v| v.as_str() == Some(&games_str));
+                    // Prune dead `switch/games` paths from previous drive letters
+                    arr.retain(|v| {
+                        v.as_str().is_none_or(|p| {
+                            let norm = p.replace('\\', "/").to_lowercase();
+                            !(norm.ends_with("/switch/games") && !Path::new(p).exists())
+                        })
+                    });
+                    let already = arr.iter().any(|v| {
+                        v.as_str()
+                            .is_some_and(|s| s.eq_ignore_ascii_case(&games_str))
+                    });
                     if !already {
                         arr.push(serde_json::Value::String(games_str.clone()));
                     }
@@ -1466,6 +1495,12 @@ pub fn configure_emulator_saves(
                     .entry("autoload_dirs")
                     .or_insert_with(|| serde_json::json!([]));
                 if let Some(arr) = autoload.as_array_mut() {
+                    arr.retain(|v| {
+                        v.as_str().is_none_or(|p| {
+                            let norm = p.replace('\\', "/").to_lowercase();
+                            !(norm.ends_with("/switch/mods") && !Path::new(p).exists())
+                        })
+                    });
                     let already = arr.iter().any(|v| {
                         v.as_str()
                             .is_some_and(|s| s.eq_ignore_ascii_case(&mods_str))

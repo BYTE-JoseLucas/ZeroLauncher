@@ -1055,11 +1055,12 @@ mod win32 {
             let (l, t, r, b) = orig_rect;
             let w = (r - l).max(640);
             let h = (b - t).max(480);
+            // Preserve negative coordinates for left/top secondary monitors on multi-monitor setups
             SetWindowPos(
                 emu_hwnd,
                 HWND_TOP,
-                l.max(40),
-                t.max(40),
+                l,
+                t,
                 w,
                 h,
                 SWP_FRAMECHANGED | SWP_SHOWWINDOW,
