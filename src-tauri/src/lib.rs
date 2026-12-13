@@ -2,6 +2,7 @@ mod catalog;
 mod controls;
 mod downloader;
 mod embed;
+mod error;
 mod logging;
 mod metadata;
 mod models;
@@ -11,6 +12,7 @@ mod sunshine;
 mod workspace;
 
 use embed::EmbedManager;
+use error::{AppError, AppResult};
 use models::{
     ActiveGameSession, Catalog, ConnectedController, ControllerConfig, ControllerLiveState,
     EmulatorStatus, GameAddonsReport, GameEntry, GameSaveInfo, InstalledEmulatorInfo,
@@ -40,15 +42,12 @@ impl ActiveWorkspace {
     }
 }
 
-fn validate_external_http_url(raw: &str) -> Result<String, String> {
+fn validate_external_http_url(raw: &str) -> AppResult<String> {
     let trimmed = raw.trim();
-    let parsed = url::Url::parse(trimmed).map_err(|_| "URL externa inválida.".to_string())?;
+    let parsed = url::Url::parse(trimmed).map_err(|_| AppError::InvalidUrl)?;
     match parsed.scheme() {
         "https" | "http" => Ok(parsed.to_string()),
-        scheme => Err(format!(
-            "Esquema de URL '{}' não permitido. Apenas HTTP/HTTPS são aceitos.",
-            scheme
-        )),
+        scheme => Err(AppError::DisallowedUrlScheme(scheme.to_string())),
     }
 }
 
@@ -74,7 +73,7 @@ fn validate_workspace(
     app: AppHandle,
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
-) -> Result<WorkspaceStatus, String> {
+) -> AppResult<WorkspaceStatus> {
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
     let res = workspace::validate_workspace(&workspace_path)?;
@@ -89,7 +88,7 @@ fn create_workspace(
     app: AppHandle,
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
-) -> Result<WorkspaceStatus, String> {
+) -> AppResult<WorkspaceStatus> {
     let res = workspace::create_workspace(&workspace_path)?;
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
@@ -104,7 +103,7 @@ fn load_workspace(
     app: AppHandle,
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
-) -> Result<WorkspaceStatus, String> {
+) -> AppResult<WorkspaceStatus> {
     let res = workspace::load_workspace(&workspace_path)?;
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
@@ -514,19 +513,11 @@ async fn open_emulator_gui(
 }
 
 #[tauri::command]
-fn open_path_in_explorer(
-    active_ws: State<'_, ActiveWorkspace>,
-    path: String,
-) -> Result<(), String> {
-    let ws = active_ws
-        .get()
-        .ok_or_else(|| "Nenhuma biblioteca ativa carregada.".to_string())?;
+fn open_path_in_explorer(active_ws: State<'_, ActiveWorkspace>, path: String) -> AppResult<()> {
+    let ws = active_ws.get().ok_or(AppError::NoActiveWorkspace)?;
     let target = PathBuf::from(&path);
     if !workspace::is_path_within_workspace(&ws, &target) {
-        return Err(
-            "Acesso negado: o caminho precisa estar dentro da pasta da biblioteca ativa."
-                .to_string(),
-        );
+        return Err(AppError::PathOutOfScope);
     }
     if !target.exists() {
         // If user clicks a managed folder inside the workspace before it exists on disk, create it cleanly
@@ -535,7 +526,7 @@ fn open_path_in_explorer(
         }
     }
     if !target.exists() {
-        return Err(format!("Caminho '{}' não existe.", path));
+        return Err(AppError::PathNotFound(path));
     }
     #[cfg(windows)]
     {
@@ -544,12 +535,12 @@ fn open_path_in_explorer(
             std::process::Command::new(&explorer)
                 .arg(format!("/select,{}", target.display()))
                 .spawn()
-                .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
+                .map_err(|e| AppError::io("Erro ao abrir Explorer", e))?;
         } else {
             std::process::Command::new(&explorer)
                 .arg(&target)
                 .spawn()
-                .map_err(|e| format!("Erro ao abrir Explorer: {}", e))?;
+                .map_err(|e| AppError::io("Erro ao abrir Explorer", e))?;
         }
     }
     Ok(())
@@ -676,11 +667,11 @@ async fn install_vigembus(app: AppHandle, github_token: Option<String>) -> Resul
 }
 
 #[tauri::command]
-fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
     let safe_url = validate_external_http_url(&url)?;
     app.opener()
         .open_url(&safe_url, None::<&str>)
-        .map_err(|e| format!("Erro ao abrir URL '{}': {}", safe_url, e))
+        .map_err(|e| AppError::Message(format!("Erro ao abrir URL '{}': {}", safe_url, e)))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
