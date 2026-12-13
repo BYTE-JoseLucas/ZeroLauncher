@@ -1,5 +1,40 @@
 # ZeroLauncher — Release Notes
 
+## v0.2.0 — Atualização 2026-12-13 (Streaming Sunshine, Tempo Jogado, Segurança, Performance e Qualidade)
+
+### Novidades
+- **Streaming Remoto Integrado (Sunshine + Moonlight)**:
+  - Gerenciamento portátil completo do servidor **Sunshine** em `.tools/sunshine/`, instalação automática, início/parada gerenciados, exibição de IP LAN / Tailscale, verificação e instalação do driver **ViGEmBus**, pareamento Moonlight por PIN (4 dígitos) e sincronização automática de `apps.json` (ZeroLauncher com logo, Desktop e jogos favoritos).
+- **Tempo Jogado Portátil**:
+  - Nova coluna ordenável **Tempo Jogado** na lista de jogos e card dedicado na Ficha Técnica, com persistência dupla em `.metadata/library-cache.json` e `.metadata/playtime.json` para manter o histórico ao abrir a biblioteca em outro PC ou após reescanear.
+- **Sincronização Completa de Saves e Pastas para os 20 Emuladores**:
+  - Auditoria e alinhamento de todos os 20 emuladores para respeitar `<console>/games/`, `<console>/saves/`, `bios/`, `keys/`, `firmware/` e `mods/` com sincronização bidirecional automática em drives de nuvem (como Google Drive `G:\`).
+- **Detecção Automática da Biblioteca Portátil**:
+  - Ao abrir em um novo PC ou quando a letra do pendrive/HD muda, o ZeroLauncher detecta automaticamente `zerolauncher-library.json` ao lado do `ZeroLauncher.exe` e reconecta a biblioteca sem configuração manual.
+- **Suporte Inicial a Idiomas (i18n `pt-BR` / `en-US`)**:
+  - Novo seletor de idioma em **Configurações → Idioma da Interface** com aplicação imediata e dicionário tipado.
+
+### Segurança & Robustez
+- **Endurecimento Tauri v2 e IPC**:
+  - Escopo `assetProtocol` restrito dinamicamente apenas a `.metadata/covers/`, CSP `img-src` endurecida (removendo `http:`/`https:` amplos), remoção de plugins não utilizados (`fs`, `shell`) e validação estrita de `console_id`, caminhos dentro do workspace (`is_path_within_workspace`), URLs externas (`http`/`https`), catálogos HTTPS e proteção contra **Zip-Slip** em arquivos `.7z`.
+  - Limite de 15 MiB + proteção anti-SSRF no download de capas, geração de credenciais locais com CSPRNG (`getrandom`) e resolução de binários do Windows via `%SystemRoot%`.
+- **Persistência Atômica e Logger Portátil**:
+  - Escrita atômica (`write_file_atomic`) para configs e caches com backup automático (`.corrupt.<timestamp>`) em caso de JSON corrompido.
+  - Logger estruturado portátil gravando em `.metadata/zerolauncher.log` com rotação automática em 512 KiB (sem registrar credenciais/tokens) e erros tipados `AppError` (`thiserror`).
+- **Backend não-bloqueante**:
+  - Comandos pesados de I/O, scan e processos isolados em `tokio::task::spawn_blocking`, `Stdio::null()` nos processos filhos e adiamento de probes externas do Sunshine no boot.
+
+### Performance & Tamanho
+- **Conversão dos assets embarcados para WebP** (`logo.webp` e 4 fotos de controles `960×540` com transparência RGBA): redução de **2.175,6 kB → 145,5 kB (-93,3%)**.
+- **Executável portátil `ZeroLauncher.exe`**: reduzido de **9,96 MiB → 7,55 MiB (-24,2%)**; **Instalador NSIS**: **5,07 MiB → 2,96 MiB (-41,6%)** com `downloadBootstrapper` WebView2 explícito.
+- **Frontend otimizado**: lazy-loading dos modais pesados (chunk principal **502,8 kB → 366,6 kB**), pausa do loop `rAF` de gamepad quando ocioso (**0,000 s** de CPU ocioso), cache de capas granular por jogo, debounce na busca (120 ms), virtualização leve da `GameList` para bibliotecas grandes (`>100` jogos) e scraping paralelo de metadados (`buffer_unordered(4)`).
+
+### Qualidade, Testes & CI/CD
+- **Testes automatizados**: 24 testes unitários Rust (`cargo test`) + 11 testes frontend (`Vitest` + Testing Library) e `ESLint` (`0` erros/avisos) + `cargo clippy --all-targets -- -D warnings` (`0` avisos).
+- **CI/CD e Governança**: workflows GitHub Actions ([ci.yml](.github/workflows/ci.yml) e [release.yml](.github/workflows/release.yml) com `SHA256SUMS.txt`), `dependabot.yml`, `LICENSE` (MIT), `CONTRIBUTING.md` e templates de Issue/PR.
+
+---
+
 ## v0.2.0 (2026-12-11) — Nova Interface em Lista, 20 Emuladores (Tiers S/A/B), Mods/DLCs/Updates e Identidade Visual
 
 ### Novidades
