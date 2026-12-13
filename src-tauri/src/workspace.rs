@@ -6,8 +6,78 @@ use crate::models::{
 use crate::saves::configure_emulator_saves;
 use chrono::Utc;
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// Writes `content` atomically to `path` using a sibling temporary file + `sync_all` + rename,
+/// with a safe swap fallback for Windows / cloud virtual filesystems (e.g. Google Drive `G:\`).
+pub fn write_file_atomic(path: &Path, content: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("Caminho inválido sem diretório pai: '{}'", path.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|e| format!("Erro ao criar pasta '{}': {}", parent.display(), e))?;
+
+    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let tmp_path = parent.join(format!(".{}.tmp.{}.{}", fname, std::process::id(), nanos));
+
+    {
+        let mut f = File::create(&tmp_path).map_err(|e| {
+            format!(
+                "Erro ao criar arquivo temporário '{}': {}",
+                tmp_path.display(),
+                e
+            )
+        })?;
+        f.write_all(content)
+            .map_err(|e| format!("Erro ao gravar '{}': {}", tmp_path.display(), e))?;
+        let _ = f.sync_all();
+    }
+
+    if fs::rename(&tmp_path, path).is_ok() {
+        return Ok(());
+    }
+
+    // Windows / virtual drive fallback: move existing target aside briefly, swap in tmp, then delete old
+    if path.exists() {
+        let prev_path = parent.join(format!(".{}.prev.{}.{}", fname, std::process::id(), nanos));
+        if fs::rename(path, &prev_path).is_ok() {
+            if fs::rename(&tmp_path, path).is_ok() {
+                let _ = fs::remove_file(&prev_path);
+                return Ok(());
+            }
+            let _ = fs::rename(&prev_path, path);
+        }
+    }
+
+    let copy_res = fs::copy(&tmp_path, path)
+        .map(|_| ())
+        .map_err(|e| format!("Erro ao gravar '{}': {}", path.display(), e));
+    let _ = fs::remove_file(&tmp_path);
+    copy_res
+}
+
+/// Moves a corrupted JSON/config file aside to `<filename>.corrupt.<timestamp>` so
+/// user data is preserved for recovery instead of crashing or being overwritten silently.
+pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let parent = path.parent()?;
+    let fname = path.file_name()?.to_str()?;
+    let backup = parent.join(format!(
+        "{}.corrupt.{}",
+        fname,
+        Utc::now().timestamp_millis()
+    ));
+    if fs::rename(path, &backup).is_ok() || fs::copy(path, &backup).is_ok() {
+        Some(backup)
+    } else {
+        None
+    }
+}
 
 pub const MANIFEST_FILENAME: &str = "zerolauncher-library.json";
 pub const EMULATORS_DIR: &str = ".emulators";
@@ -216,7 +286,8 @@ pub fn save_manifest(workspace: &Path, manifest: &LibraryManifest) -> Result<(),
     let path = manifest_path(workspace);
     let content = serde_json::to_string_pretty(manifest)
         .map_err(|e| format!("Erro ao serializar manifesto: {}", e))?;
-    fs::write(&path, content).map_err(|e| format!("Erro ao gravar {}: {}", path.display(), e))
+    write_file_atomic(&path, content.as_bytes())
+        .map_err(|e| format!("Erro ao gravar {}: {}", path.display(), e))
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -245,7 +316,7 @@ fn save_playtime_map(
     fs::create_dir_all(&meta).map_err(|e| format!("Erro ao criar .metadata: {}", e))?;
     let serialized = serde_json::to_string_pretty(map)
         .map_err(|e| format!("Erro ao serializar {}: {}", PLAYTIME_FILENAME, e))?;
-    fs::write(playtime_path(workspace), serialized)
+    write_file_atomic(&playtime_path(workspace), serialized.as_bytes())
         .map_err(|e| format!("Erro ao gravar {}: {}", PLAYTIME_FILENAME, e))
 }
 
@@ -345,8 +416,17 @@ pub fn load_library_cache(workspace: &Path) -> Result<LibraryCache, String> {
 
     let raw =
         fs::read_to_string(&path).map_err(|e| format!("Erro ao ler {}: {}", CACHE_FILENAME, e))?;
-    let mut cache = serde_json::from_str::<LibraryCache>(&raw)
-        .map_err(|e| format!("Arquivo {} inválido: {}", CACHE_FILENAME, e))?;
+    let mut cache = match serde_json::from_str::<LibraryCache>(&raw) {
+        Ok(c) => c,
+        Err(_) => {
+            let _ = backup_corrupt_file(&path);
+            LibraryCache {
+                schema_version: 1,
+                updated_at: Utc::now().to_rfc3339(),
+                games: Vec::new(),
+            }
+        }
+    };
     hydrate_game_paths(workspace, &mut cache.games);
     Ok(cache)
 }
@@ -358,7 +438,8 @@ pub fn save_library_cache(workspace: &Path, cache: &LibraryCache) -> Result<(), 
     let path = cache_path(workspace);
     let content = serde_json::to_string_pretty(cache)
         .map_err(|e| format!("Erro ao serializar cache da biblioteca: {}", e))?;
-    fs::write(&path, content).map_err(|e| format!("Erro ao gravar {}: {}", CACHE_FILENAME, e))
+    write_file_atomic(&path, content.as_bytes())
+        .map_err(|e| format!("Erro ao gravar {}: {}", CACHE_FILENAME, e))
 }
 
 pub fn detect_existing_consoles(workspace: &Path) -> Vec<String> {
@@ -637,6 +718,36 @@ mod tests {
             &tmp.join("..").join("Windows")
         ));
         assert!(!is_path_within_workspace(&tmp, Path::new(r"C:\Windows")));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_write_file_atomic_and_corrupt_cache_recovery() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_test_atomic_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let target = tmp.join(".metadata").join("sample.json");
+        write_file_atomic(&target, br#"{"v":1}"#).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"v":1}"#);
+        write_file_atomic(&target, br#"{"v":2}"#).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"v":2}"#);
+
+        // Corrupt library-cache.json must be backed up and recovered without error
+        let cache_file = cache_path(&tmp);
+        write_file_atomic(&cache_file, b"{corrupt-json").unwrap();
+        let recovered = load_library_cache(&tmp).unwrap();
+        assert!(recovered.games.is_empty());
+        let has_backup = fs::read_dir(metadata_dir(&tmp))
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("library-cache.json.corrupt.")
+            });
+        assert!(has_backup);
 
         let _ = fs::remove_dir_all(&tmp);
     }

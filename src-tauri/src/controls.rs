@@ -1,5 +1,5 @@
 use crate::models::{ConnectedController, ControllerConfig, ControllerLiveState, KeyboardBindings};
-use crate::workspace::{emulators_dir, metadata_dir};
+use crate::workspace::{backup_corrupt_file, emulators_dir, metadata_dir, write_file_atomic};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,10 +11,16 @@ pub fn controls_config_path(workspace: &Path) -> PathBuf {
 
 pub fn load_controller_config(workspace: &Path) -> ControllerConfig {
     let path = controls_config_path(workspace);
-    fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<ControllerConfig>(&raw).ok())
-        .unwrap_or_default()
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return ControllerConfig::default();
+    };
+    match serde_json::from_str::<ControllerConfig>(&raw) {
+        Ok(cfg) => cfg,
+        Err(_) => {
+            let _ = backup_corrupt_file(&path);
+            ControllerConfig::default()
+        }
+    }
 }
 
 pub fn save_controller_config(workspace: &Path, cfg: &ControllerConfig) -> Result<(), String> {
@@ -23,7 +29,8 @@ pub fn save_controller_config(workspace: &Path, cfg: &ControllerConfig) -> Resul
     let path = controls_config_path(workspace);
     let content = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Erro ao serializar configuração de controles: {}", e))?;
-    fs::write(&path, content).map_err(|e| format!("Erro ao salvar {}: {}", CONTROLS_FILENAME, e))
+    write_file_atomic(&path, content.as_bytes())
+        .map_err(|e| format!("Erro ao salvar {}: {}", CONTROLS_FILENAME, e))
 }
 
 pub fn classify_controller(vid: u16, pid: u16, raw_name: &str) -> (&'static str, String) {

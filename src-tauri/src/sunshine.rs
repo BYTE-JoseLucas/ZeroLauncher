@@ -3,7 +3,9 @@ use crate::downloader::find_emulator_executable;
 use crate::models::{
     SunshinePairedClient, SunshineProgressEvent, SunshineSettings, SunshineStatus,
 };
-use crate::workspace::{emulators_dir, load_library_cache, sunshine_dir};
+use crate::workspace::{
+    backup_corrupt_file, emulators_dir, load_library_cache, sunshine_dir, write_file_atomic,
+};
 use chrono::Utc;
 use futures_util::StreamExt;
 use regex::Regex;
@@ -237,10 +239,16 @@ fn system32_binary(name: &str) -> PathBuf {
 
 pub fn load_sunshine_settings(workspace: &Path) -> SunshineSettings {
     let path = sunshine_settings_path(workspace);
-    let mut settings = fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<SunshineSettings>(&raw).ok())
-        .unwrap_or_default();
+    let mut settings = match fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str::<SunshineSettings>(&raw) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = backup_corrupt_file(&path);
+                SunshineSettings::default()
+            }
+        },
+        Err(_) => SunshineSettings::default(),
+    };
 
     if settings.api_user.trim().is_empty() {
         settings.api_user = "zerolauncher".to_string();
@@ -262,7 +270,7 @@ fn save_sunshine_settings_only(
     let cfg_dir = sunshine_config_dir(workspace);
     fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
     let serialized = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(sunshine_settings_path(workspace), serialized)
+    write_file_atomic(&sunshine_settings_path(workspace), serialized.as_bytes())
         .map_err(|e| format!("Erro ao salvar configurações do Sunshine: {}", e))
 }
 
@@ -504,7 +512,7 @@ pub fn ensure_sunshine_config_files(
             ("min_log_level", Some("info".to_string())),
         ],
     );
-    fs::write(&conf_path, updated_conf)
+    write_file_atomic(&conf_path, updated_conf.as_bytes())
         .map_err(|e| format!("Erro ao gravar sunshine.conf: {}", e))?;
 
     let _ = sync_sunshine_apps_json(workspace, settings.sync_favorites_to_moonlight)?;
@@ -687,7 +695,7 @@ pub fn sync_sunshine_apps_json(workspace: &Path, include_favorites: bool) -> Res
         "apps": apps
     });
     let serialized = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
-    fs::write(&apps_path, serialized)
+    write_file_atomic(&apps_path, serialized.as_bytes())
         .map_err(|e| format!("Erro ao gravar apps.json do Sunshine: {}", e))?;
 
     Ok(count)

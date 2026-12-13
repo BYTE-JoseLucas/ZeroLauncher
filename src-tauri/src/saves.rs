@@ -1,7 +1,8 @@
 use crate::models::{GameAddonItem, GameAddonsReport, GameSaveInfo};
 use crate::workspace::{
-    console_bios_dir, console_firmware_dir, console_games_dir, console_keys_dir, console_mods_dir,
-    console_saves_dir, console_supports_mods, emulators_dir,
+    backup_corrupt_file, console_bios_dir, console_firmware_dir, console_games_dir,
+    console_keys_dir, console_mods_dir, console_saves_dir, console_supports_mods, emulators_dir,
+    write_file_atomic,
 };
 use chrono::Utc;
 use ini::Ini;
@@ -248,7 +249,7 @@ pub fn snapshot_game_saves(
         files: copied_files.clone(),
     };
     if let Ok(serialized) = serde_json::to_string_pretty(&meta) {
-        let _ = fs::write(dest_dir.join("save-info.json"), serialized);
+        let _ = write_file_atomic(&dest_dir.join("save-info.json"), serialized.as_bytes());
     }
 
     Ok(GameSaveInfo {
@@ -1332,7 +1333,7 @@ pub fn configure_emulator_saves(
                     ("Dir:Lock", "TRUE".to_string()),
                 ],
             );
-            fs::write(&conf_path, updated)
+            write_file_atomic(&conf_path, updated.as_bytes())
                 .map_err(|e| format!("Erro ao configurar snes9x.conf: {}", e))?;
 
             ensure_linked_or_synced_dir(&emu_dir.join("Saves"), &saves_dir)?;
@@ -1462,10 +1463,16 @@ pub fn configure_emulator_saves(
             let mods_str = mods_dir.to_string_lossy().to_string();
             let config_path = portable_dir.join("Config.json");
             let mut json_val: serde_json::Value = if config_path.exists() {
-                fs::read_to_string(&config_path)
+                match fs::read_to_string(&config_path)
                     .ok()
                     .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_else(|| serde_json::json!({}))
+                {
+                    Some(v) => v,
+                    None => {
+                        let _ = backup_corrupt_file(&config_path);
+                        serde_json::json!({})
+                    }
+                }
             } else {
                 serde_json::json!({})
             };
@@ -1531,7 +1538,7 @@ pub fn configure_emulator_saves(
             }
 
             if let Ok(serialized) = serde_json::to_string_pretty(&json_val) {
-                let _ = fs::write(&config_path, serialized);
+                let _ = write_file_atomic(&config_path, serialized.as_bytes());
             }
         }
         "psp" => {
@@ -1627,7 +1634,7 @@ pub fn configure_emulator_saves(
                 }
             }
             if let Ok(serialized) = serde_json::to_string_pretty(&json_val) {
-                fs::write(&settings_path, serialized)
+                write_file_atomic(&settings_path, serialized.as_bytes())
                     .map_err(|e| format!("Erro ao configurar Mesen settings.json: {}", e))?;
             }
         }
