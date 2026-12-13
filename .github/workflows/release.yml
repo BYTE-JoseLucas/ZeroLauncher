@@ -34,9 +34,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Verify formatting, Clippy, and tests
+      - name: Verify formatting, lint, Clippy, and tests
         shell: pwsh
         run: |
+          npm run lint
+          npm test
           npm run build
           Push-Location src-tauri
           cargo fmt --check

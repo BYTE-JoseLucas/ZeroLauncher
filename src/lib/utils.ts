@@ -90,7 +90,7 @@ export function parseRomFilenameMeta(filename: string): ParsedRomMeta {
   const version = versionMatch ? versionMatch[1].replace(/\s+/g, " ") : null;
 
   const regionMatch = filename.match(
-    /[\[(]\s*(USA|US|EUR|Europe|JPN|JP|Japan|World|Brazil|BR|PT-BR|Multi)\s*[\])]/i
+    /[[(]\s*(USA|US|EUR|Europe|JPN|JP|Japan|World|Brazil|BR|PT-BR|Multi)\s*[\])]/i
   );
   let region: string | null = null;
   if (regionMatch) {
