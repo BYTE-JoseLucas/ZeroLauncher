@@ -7,8 +7,6 @@
     "core:default",
     "dialog:default",
     "store:default",
-    "fs:default",
-    "shell:default",
     "opener:default"
   ]
 }
