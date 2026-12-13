@@ -13,7 +13,7 @@ use serde::Deserialize;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use walkdir::WalkDir;
@@ -716,7 +716,10 @@ pub fn launch_game_process(
         .collect();
 
     let mut cmd = Command::new(&exe_path);
-    cmd.args(&args);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     if let Some(exe_parent) = exe_path.parent() {
         cmd.current_dir(exe_parent);
     }

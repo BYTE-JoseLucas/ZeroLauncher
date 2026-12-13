@@ -237,7 +237,9 @@ async fn scan_games(
     let ws = PathBuf::from(&workspace_path);
     allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
-    scanner::scan_workspace_games(&ws, &cat)
+    tokio::task::spawn_blocking(move || scanner::scan_workspace_games(&ws, &cat))
+        .await
+        .map_err(|e| format!("Erro interno ao escanear jogos: {}", e))?
 }
 
 #[tauri::command]
@@ -254,8 +256,15 @@ async fn launch_game(
 ) -> Result<Option<ActiveGameSession>, String> {
     let ws = PathBuf::from(&workspace_path);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
-    let entry = catalog::find_emulator_entry(&cat, &console_id)?;
-    let (child, game) = downloader::launch_game_process(&ws, &game_id, entry)?;
+    let entry = catalog::find_emulator_entry(&cat, &console_id)?.clone();
+    let ws_spawn = ws.clone();
+    let gid_spawn = game_id.clone();
+    let entry_spawn = entry.clone();
+    let (child, game) = tokio::task::spawn_blocking(move || {
+        downloader::launch_game_process(&ws_spawn, &gid_spawn, &entry_spawn)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao iniciar jogo: {}", e))??;
 
     if embed.unwrap_or(true) {
         let session = embed_mgr.start_embedded_session(
@@ -266,7 +275,7 @@ async fn launch_game(
             game.id,
             game.title,
             game.console_id,
-            entry.name.clone(),
+            entry.name,
             top_bar_height.unwrap_or(48.0),
         )?;
         Ok(Some(session))
@@ -303,12 +312,18 @@ fn stop_embedded_game(app: AppHandle, embed_mgr: State<'_, EmbedManager>) -> Res
 
 #[tauri::command]
 async fn save_embedded_game(embed_mgr: State<'_, EmbedManager>) -> Result<GameSaveInfo, String> {
-    embed_mgr.save_active_game()
+    let mgr = embed_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || mgr.save_active_game())
+        .await
+        .map_err(|e| format!("Erro interno ao salvar estado do jogo: {}", e))?
 }
 
 #[tauri::command]
 async fn load_embedded_game(embed_mgr: State<'_, EmbedManager>) -> Result<String, String> {
-    embed_mgr.load_active_game()
+    let mgr = embed_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || mgr.load_active_game())
+        .await
+        .map_err(|e| format!("Erro interno ao carregar estado do jogo: {}", e))?
 }
 
 #[tauri::command]
@@ -316,7 +331,10 @@ async fn save_and_stop_embedded_game(
     app: AppHandle,
     embed_mgr: State<'_, EmbedManager>,
 ) -> Result<GameSaveInfo, String> {
-    embed_mgr.save_and_stop_active(&app)
+    let mgr = embed_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || mgr.save_and_stop_active(&app))
+        .await
+        .map_err(|e| format!("Erro interno ao salvar e encerrar jogo: {}", e))?
 }
 
 #[tauri::command]
@@ -457,15 +475,33 @@ async fn open_emulator_gui(
         .ok_or_else(|| format!("Emulador {} não está instalado.", entry.name))?;
 
     // Sync keys/saves right before opening the emulator GUI (crucial for Ryujinx firmware install)
-    let _ = workspace::ensure_console_directories(&ws, &entry.id);
-    let _ = saves::configure_emulator_saves(&ws, &entry.id, &emu_dir);
+    let ws_clone = ws.clone();
+    let cid = entry.id.clone();
+    let emu_name = entry.name.clone();
+    tokio::task::spawn_blocking(move || {
+        let _ = workspace::ensure_console_directories(&ws_clone, &cid);
+        let _ = saves::configure_emulator_saves(&ws_clone, &cid, &emu_dir);
 
-    let mut cmd = std::process::Command::new(&exe_path);
-    if let Some(parent) = exe_path.parent() {
-        cmd.current_dir(parent);
-    }
-    cmd.spawn()
-        .map_err(|e| format!("Falha ao abrir {}: {}", entry.name, e))?;
+        let mut cmd = std::process::Command::new(&exe_path);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(parent) = exe_path.parent() {
+            cmd.current_dir(parent);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Falha ao abrir {}: {}", emu_name, e))?;
+
+        // Sync saves back into `<console>/saves/` when the standalone emulator GUI closes
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            saves::sync_emulator_saves_after_session(&ws_clone, &cid);
+        });
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao abrir emulador: {}", e))??;
     Ok(())
 }
 
@@ -512,12 +548,19 @@ fn open_path_in_explorer(
 }
 
 #[tauri::command]
-fn get_sunshine_status(
+async fn get_sunshine_status(
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
-) -> SunshineStatus {
+    include_network_probes: Option<bool>,
+) -> Result<SunshineStatus, String> {
     let ws = PathBuf::from(&workspace_path);
-    sunshine::get_sunshine_status(&ws, &sunshine_mgr)
+    let mgr = sunshine_mgr.inner().clone();
+    let probes = include_network_probes.unwrap_or(true);
+    tokio::task::spawn_blocking(move || {
+        sunshine::get_sunshine_status_with_probes(&ws, &mgr, probes)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao consultar Sunshine: {}", e))
 }
 
 #[tauri::command]
@@ -532,47 +575,67 @@ async fn install_sunshine(
 }
 
 #[tauri::command]
-fn start_sunshine(
+async fn start_sunshine(
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
 ) -> Result<SunshineStatus, String> {
     let ws = PathBuf::from(&workspace_path);
-    let settings = sunshine::load_sunshine_settings(&ws);
-    sunshine_mgr.start_managed(&ws, &settings)?;
-    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+    let mgr = sunshine_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let settings = sunshine::load_sunshine_settings(&ws);
+        mgr.start_managed(&ws, &settings)?;
+        Ok(sunshine::get_sunshine_status(&ws, &mgr))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao iniciar Sunshine: {}", e))?
 }
 
 #[tauri::command]
-fn stop_sunshine(
+async fn stop_sunshine(
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
 ) -> Result<SunshineStatus, String> {
     let ws = PathBuf::from(&workspace_path);
-    let _ = sunshine_mgr.stop_managed()?;
-    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+    let mgr = sunshine_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let _ = mgr.stop_managed()?;
+        Ok(sunshine::get_sunshine_status(&ws, &mgr))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao parar Sunshine: {}", e))?
 }
 
 #[tauri::command]
-fn save_sunshine_settings(
+async fn save_sunshine_settings(
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
     settings: SunshineSettings,
 ) -> Result<SunshineStatus, String> {
     let ws = PathBuf::from(&workspace_path);
-    let saved = sunshine::ensure_sunshine_config_files(&ws, &settings)?;
-    sunshine_mgr.update_stop_on_exit(saved.stop_on_exit);
-    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+    let mgr = sunshine_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let saved = sunshine::ensure_sunshine_config_files(&ws, &settings)?;
+        mgr.update_stop_on_exit(saved.stop_on_exit);
+        Ok(sunshine::get_sunshine_status(&ws, &mgr))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao salvar configurações do Sunshine: {}", e))?
 }
 
 #[tauri::command]
-fn sync_sunshine_apps(
+async fn sync_sunshine_apps(
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
 ) -> Result<SunshineStatus, String> {
     let ws = PathBuf::from(&workspace_path);
-    let settings = sunshine::load_sunshine_settings(&ws);
-    sunshine::sync_sunshine_apps_json(&ws, settings.sync_favorites_to_moonlight)?;
-    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+    let mgr = sunshine_mgr.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let settings = sunshine::load_sunshine_settings(&ws);
+        sunshine::sync_sunshine_apps_json(&ws, settings.sync_favorites_to_moonlight)?;
+        Ok(sunshine::get_sunshine_status(&ws, &mgr))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao sincronizar apps do Sunshine: {}", e))?
 }
 
 #[tauri::command]

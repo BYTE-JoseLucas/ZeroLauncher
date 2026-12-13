@@ -269,8 +269,11 @@ export const api = {
   openPathInExplorer: (path: string) =>
     invoke<void>("open_path_in_explorer", { path }),
 
-  getSunshineStatus: (workspacePath: string) =>
-    invoke<SunshineStatus>("get_sunshine_status", { workspacePath }),
+  getSunshineStatus: (workspacePath: string, includeNetworkProbes = true) =>
+    invoke<SunshineStatus>("get_sunshine_status", {
+      workspacePath,
+      includeNetworkProbes,
+    }),
 
   installSunshine: (workspacePath: string, githubToken?: string) =>
     invoke<SunshineStatus>("install_sunshine", {

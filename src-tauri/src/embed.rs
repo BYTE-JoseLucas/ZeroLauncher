@@ -45,7 +45,7 @@ fn flush_session_play_time(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct EmbedManager {
     active: Arc<Mutex<Option<EmbeddedWindowRecord>>>,
 }

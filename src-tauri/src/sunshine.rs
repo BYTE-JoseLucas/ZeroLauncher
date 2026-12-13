@@ -15,8 +15,8 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::{Mutex, OnceLock};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_opener::OpenerExt;
@@ -57,15 +57,15 @@ struct ManagedSunshineProcess {
     stop_on_exit: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SunshineManager {
-    process: Mutex<Option<ManagedSunshineProcess>>,
+    process: Arc<Mutex<Option<ManagedSunshineProcess>>>,
 }
 
 impl SunshineManager {
     pub fn new() -> Self {
         Self {
-            process: Mutex::new(None),
+            process: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -157,6 +157,9 @@ impl SunshineManager {
         if let Some(parent) = exe_path.parent() {
             cmd.current_dir(parent);
         }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         #[cfg(windows)]
         {
             cmd.creation_flags(CREATE_NO_WINDOW);
@@ -710,6 +713,14 @@ fn count_sunshine_apps(workspace: &Path) -> usize {
 }
 
 pub fn get_sunshine_status(workspace: &Path, manager: &SunshineManager) -> SunshineStatus {
+    get_sunshine_status_with_probes(workspace, manager, true)
+}
+
+pub fn get_sunshine_status_with_probes(
+    workspace: &Path,
+    manager: &SunshineManager,
+    include_network_probes: bool,
+) -> SunshineStatus {
     let settings = load_sunshine_settings(workspace);
     let found = find_sunshine_executable(workspace);
     let (installed, install_mode, executable_path) = match found {
@@ -727,6 +738,16 @@ pub fn get_sunshine_status(workspace: &Path, manager: &SunshineManager) -> Sunsh
     let port_open = is_local_port_open(web_port);
     let running = managed_pid.is_some() || port_open;
 
+    let (lan_ip, tailscale_ip, vigembus_installed) = if include_network_probes {
+        (
+            detect_lan_ip(),
+            detect_tailscale_ip(),
+            detect_vigembus_installed(),
+        )
+    } else {
+        (None, None, false)
+    };
+
     SunshineStatus {
         installed,
         install_mode,
@@ -737,9 +758,9 @@ pub fn get_sunshine_status(workspace: &Path, manager: &SunshineManager) -> Sunsh
         managed_by_launcher: managed_pid.is_some(),
         pid: managed_pid,
         web_ui_url: format!("https://localhost:{}", web_port),
-        lan_ip: detect_lan_ip(),
-        tailscale_ip: detect_tailscale_ip(),
-        vigembus_installed: detect_vigembus_installed(),
+        lan_ip,
+        tailscale_ip,
+        vigembus_installed,
         synced_apps_count: count_sunshine_apps(workspace),
         settings,
     }
@@ -1002,7 +1023,12 @@ pub async fn install_portable_sunshine(
 
     let dest_dir = sunshine_dir(workspace);
     fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-    let extract_res = extract_zip_preserving_config(&temp_zip, &dest_dir);
+    let zip_clone = temp_zip.clone();
+    let dest_clone = dest_dir.clone();
+    let extract_res =
+        tokio::task::spawn_blocking(move || extract_zip_preserving_config(&zip_clone, &dest_clone))
+            .await
+            .map_err(|e| format!("Erro interno na extração do Sunshine: {}", e))?;
     let _ = fs::remove_file(&temp_zip);
     extract_res?;
 

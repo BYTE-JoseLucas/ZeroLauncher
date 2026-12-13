@@ -150,7 +150,7 @@ export const App: React.FC = () => {
         api.getEmulatorsStatus(wsPath, currentSettings.catalog_url),
         api.getCachedGames(wsPath),
         api.getControllerConfig(wsPath).catch(() => DEFAULT_CONTROLLER_CONFIG),
-        api.getSunshineStatus(wsPath).catch(() => null),
+        api.getSunshineStatus(wsPath, false).catch(() => null),
       ]);
       setEmulators(emuList);
       setGames(cachedGames);
