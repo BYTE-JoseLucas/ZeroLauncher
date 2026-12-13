@@ -815,7 +815,19 @@ export const App: React.FC = () => {
     }
   }, [selectedConsole, visibleConsoleTabs]);
 
-  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
+  useEffect(() => {
+    if (searchQuery.trim().length === 0) {
+      setDebouncedSearchQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const deferredSearchQuery = useDeferredValue(debouncedSearchQuery);
 
   const emulatorNameById = useMemo(() => {
     const map = new Map<string, string>();

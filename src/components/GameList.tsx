@@ -108,6 +108,9 @@ const PLATFORM_THUMB_GRADIENTS: Record<string, [string, string]> = {
   xbox360: ["#65a30d", "#14532d"],
 };
 
+const VIRTUALIZE_THRESHOLD = 100;
+const VIRTUALIZE_OVERSCAN = 10;
+
 const GameListComponent: React.FC<GameListProps> = ({
   games,
   totalGamesInLibrary,
@@ -143,6 +146,10 @@ const GameListComponent: React.FC<GameListProps> = ({
   } | null>(null);
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 60,
+  });
 
   const installedCount = emulators.filter((e) => e.installed).length;
 
@@ -269,13 +276,89 @@ const GameListComponent: React.FC<GameListProps> = ({
     return list;
   }, [games, sortBy, sortDir]);
 
+  const isVirtualized = sortedGames.length > VIRTUALIZE_THRESHOLD;
+  const estimatedRowHeight = density === "compact" ? 52 : 64;
+
+  // Lightweight windowing for large libraries (>100 games) using the parent <main> scroller
+  useEffect(() => {
+    if (!isVirtualized) {
+      setVisibleRange({ start: 0, end: sortedGames.length });
+      return;
+    }
+    const tbody = tbodyRef.current;
+    const scroller = tbody?.closest("main") ?? null;
+    if (!tbody || !scroller) {
+      setVisibleRange({
+        start: 0,
+        end: Math.min(sortedGames.length, 60),
+      });
+      return;
+    }
+
+    let rafId: number | null = null;
+    const updateRange = () => {
+      rafId = null;
+      const scrollerRect = scroller.getBoundingClientRect();
+      const tbodyRect = tbody.getBoundingClientRect();
+      const offsetIntoTable = Math.max(0, scrollerRect.top - tbodyRect.top);
+      const viewportH = scroller.clientHeight || window.innerHeight;
+      const start = Math.max(
+        0,
+        Math.floor(offsetIntoTable / estimatedRowHeight) - VIRTUALIZE_OVERSCAN
+      );
+      const visibleCount =
+        Math.ceil(viewportH / estimatedRowHeight) + VIRTUALIZE_OVERSCAN * 2;
+      const end = Math.min(sortedGames.length, start + visibleCount);
+      setVisibleRange((prev) =>
+        prev.start === start && prev.end === end ? prev : { start, end }
+      );
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateRange);
+      }
+    };
+
+    updateRange();
+    scroller.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isVirtualized, sortedGames.length, estimatedRowHeight]);
+
+  const effectiveStart = isVirtualized
+    ? Math.min(visibleRange.start, sortedGames.length)
+    : 0;
+  const effectiveEnd = isVirtualized
+    ? Math.min(visibleRange.end, sortedGames.length)
+    : sortedGames.length;
+  const renderedGames = isVirtualized
+    ? sortedGames.slice(effectiveStart, effectiveEnd)
+    : sortedGames;
+  const topSpacerHeight = isVirtualized ? effectiveStart * estimatedRowHeight : 0;
+  const bottomSpacerHeight = isVirtualized
+    ? Math.max(0, sortedGames.length - effectiveEnd) * estimatedRowHeight
+    : 0;
+  const totalColumnCount =
+    4 +
+    (visibleColumns.emulator ? 1 : 0) +
+    (visibleColumns.genre ? 1 : 0) +
+    (visibleColumns.playTime ? 1 : 0) +
+    (visibleColumns.playCount ? 1 : 0) +
+    (visibleColumns.lastPlayed ? 1 : 0) +
+    (visibleColumns.size ? 1 : 0);
+
   const romMetaById = useMemo(() => {
     const map: Record<string, ReturnType<typeof parseRomFilenameMeta>> = {};
-    for (const game of sortedGames) {
+    for (const game of renderedGames) {
       map[game.id] = parseRomFilenameMeta(game.rom_filename);
     }
     return map;
-  }, [sortedGames]);
+  }, [renderedGames]);
 
   // Reset or clamp selection when list changes
   useEffect(() => {
@@ -295,28 +378,38 @@ const GameListComponent: React.FC<GameListProps> = ({
         return;
       }
 
+      const scrollToRowIndex = (next: number) => {
+        requestAnimationFrame(() => {
+          const row = tbodyRef.current?.querySelector<HTMLElement>(
+            `tr[data-index="${next}"]`
+          );
+          if (row) {
+            row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          } else if (isVirtualized) {
+            const scroller = tbodyRef.current?.closest("main");
+            if (scroller) {
+              const targetTop = Math.max(
+                0,
+                next * estimatedRowHeight - scroller.clientHeight / 3
+              );
+              scroller.scrollTo({ top: targetTop, behavior: "auto" });
+            }
+          }
+        });
+      };
+
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setSelectedIndex((prev) => {
           const next = (prev + 1) % sortedGames.length;
-          requestAnimationFrame(() => {
-            const row = tbodyRef.current?.querySelector<HTMLElement>(
-              `tr[data-index="${next}"]`
-            );
-            row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-          });
+          scrollToRowIndex(next);
           return next;
         });
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setSelectedIndex((prev) => {
           const next = (prev - 1 + sortedGames.length) % sortedGames.length;
-          requestAnimationFrame(() => {
-            const row = tbodyRef.current?.querySelector<HTMLElement>(
-              `tr[data-index="${next}"]`
-            );
-            row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-          });
+          scrollToRowIndex(next);
           return next;
         });
       } else if (e.key === "Enter") {
@@ -332,7 +425,14 @@ const GameListComponent: React.FC<GameListProps> = ({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [keyboardNavEnabled, sortedGames, selectedIndex, onQuickPlay]);
+  }, [
+    keyboardNavEnabled,
+    sortedGames,
+    selectedIndex,
+    onQuickPlay,
+    isVirtualized,
+    estimatedRowHeight,
+  ]);
 
   const handleSort = (col: SortColumn) => {
     if (sortBy === col) {
@@ -668,7 +768,16 @@ const GameListComponent: React.FC<GameListProps> = ({
                 ref={tbodyRef}
                 className="divide-y divide-[#242838]/60 text-sm"
               >
-                {sortedGames.map((game, idx) => {
+                {topSpacerHeight > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={totalColumnCount}
+                      style={{ height: topSpacerHeight, padding: 0, border: 0 }}
+                    />
+                  </tr>
+                )}
+                {renderedGames.map((game, sliceIdx) => {
+                  const idx = effectiveStart + sliceIdx;
                   const isSelected = idx === selectedIndex;
                   const meta = getConsoleMeta(game.console_id);
                   const coverSrc = getCoverImageUrl(
@@ -979,6 +1088,18 @@ const GameListComponent: React.FC<GameListProps> = ({
                     </tr>
                   );
                 })}
+                {bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true">
+                    <td
+                      colSpan={totalColumnCount}
+                      style={{
+                        height: bottomSpacerHeight,
+                        padding: 0,
+                        border: 0,
+                      }}
+                    />
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
