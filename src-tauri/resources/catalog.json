@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-12T13:43:06Z",
+  "updated_at": "2026-12-13T07:20:19Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -659,7 +659,7 @@
       "repo": "xemu-project/xemu",
       "api_base": null,
       "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
-      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.140-11-g59ea2b3ea5-windows-x86_64.zip",
+      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.140-14-g216b00c951-windows-x86_64.zip",
       "latest_version": "pre-release",
       "executable_name": "xemu.exe",
       "executable_fallbacks": [
