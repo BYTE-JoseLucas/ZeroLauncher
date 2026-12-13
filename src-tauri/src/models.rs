@@ -89,6 +89,8 @@ pub struct GameEntry {
     pub genre: Option<String>,
     #[serde(default)]
     pub play_count: u32,
+    #[serde(default)]
+    pub play_time_seconds: u64,
     pub last_played: Option<String>,
     #[serde(default)]
     pub favorite: bool,
@@ -357,4 +359,91 @@ impl Default for ControllerConfig {
             keyboard: KeyboardBindings::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SunshineSettings {
+    #[serde(default = "default_sunshine_host_name")]
+    pub host_name: String,
+    #[serde(default = "default_sunshine_port")]
+    pub port: u16,
+    #[serde(default = "default_sunshine_encoder")]
+    pub encoder: String, // "auto" | "nvenc" | "amf" | "quicksync" | "software"
+    #[serde(default)]
+    pub upnp: bool,
+    #[serde(default = "default_true")]
+    pub stop_on_exit: bool,
+    #[serde(default)]
+    pub auto_start: bool,
+    #[serde(default = "default_true")]
+    pub sync_favorites_to_moonlight: bool,
+    #[serde(default = "default_sunshine_user")]
+    pub api_user: String,
+    #[serde(default)]
+    pub api_pass: String,
+}
+
+fn default_sunshine_host_name() -> String {
+    "ZeroLauncher".to_string()
+}
+
+fn default_sunshine_port() -> u16 {
+    47989
+}
+
+fn default_sunshine_encoder() -> String {
+    "auto".to_string()
+}
+
+fn default_sunshine_user() -> String {
+    "zerolauncher".to_string()
+}
+
+impl Default for SunshineSettings {
+    fn default() -> Self {
+        Self {
+            host_name: default_sunshine_host_name(),
+            port: default_sunshine_port(),
+            encoder: default_sunshine_encoder(),
+            upnp: false,
+            stop_on_exit: true,
+            auto_start: false,
+            sync_favorites_to_moonlight: true,
+            api_user: default_sunshine_user(),
+            api_pass: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SunshinePairedClient {
+    pub uuid: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SunshineStatus {
+    pub installed: bool,
+    pub install_mode: String, // "portable" | "system" | "none"
+    pub version: Option<String>,
+    pub executable_path: Option<String>,
+    pub config_dir: String,
+    pub running: bool,
+    pub managed_by_launcher: bool,
+    pub pid: Option<u32>,
+    pub web_ui_url: String,
+    pub lan_ip: Option<String>,
+    pub tailscale_ip: Option<String>,
+    pub vigembus_installed: bool,
+    pub synced_apps_count: usize,
+    pub settings: SunshineSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SunshineProgressEvent {
+    pub phase: String, // "resolving" | "downloading" | "extracting" | "configuring" | "completed" | "error"
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub percent: f64,
+    pub message: String,
 }

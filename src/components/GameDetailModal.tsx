@@ -23,6 +23,7 @@ import {
   cn,
   formatBytes,
   formatLastPlayed,
+  formatPlayTime,
   formatRelativeLastPlayed,
   parseRomFilenameMeta,
 } from "@/lib/utils";
@@ -342,8 +343,18 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
                 </Button>
               </div>
 
-              {/* Quick Stats (3 cards) */}
-              <div className="grid grid-cols-3 gap-2.5">
+              {/* Quick Stats (4 cards) */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">
+                    Tempo Jogado
+                  </div>
+                  <div className="mt-1 text-xs font-semibold text-indigo-200 tabular-nums">
+                    {(game.play_time_seconds ?? 0) > 0
+                      ? formatPlayTime(game.play_time_seconds)
+                      : "0 min"}
+                  </div>
+                </div>
                 <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-3">
                   <div className="text-[10px] uppercase tracking-wider text-[#8b92a8]">
                     Execuções

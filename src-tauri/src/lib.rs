@@ -6,16 +6,20 @@ mod metadata;
 mod models;
 mod saves;
 mod scanner;
+mod sunshine;
 mod workspace;
 
 use embed::EmbedManager;
 use models::{
     ActiveGameSession, Catalog, ConnectedController, ControllerConfig, ControllerLiveState,
     EmulatorStatus, GameAddonsReport, GameEntry, GameSaveInfo, InstalledEmulatorInfo,
-    MetadataSettings, ReleaseCheckResult, ScanResult, UpdateGamePayload, WorkspaceStatus,
+    MetadataSettings, ReleaseCheckResult, ScanResult, SunshinePairedClient, SunshineSettings,
+    SunshineStatus, UpdateGamePayload, WorkspaceStatus,
 };
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use sunshine::SunshineManager;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
 
 fn allow_workspace_covers(app: &AppHandle, ws: &Path) {
     let dir = workspace::covers_dir(ws);
@@ -204,6 +208,22 @@ async fn launch_game(
         )?;
         Ok(Some(session))
     } else {
+        // Track play time & post-session save sync even when launched in an external window
+        let mut child = child;
+        let ws_watch = ws.clone();
+        let gid_watch = game.id.clone();
+        let cid_watch = game.console_id.clone();
+        let app_watch = app.clone();
+        let started = std::time::Instant::now();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            saves::sync_emulator_saves_after_session(&ws_watch, &cid_watch);
+            let elapsed = started.elapsed().as_secs();
+            if elapsed > 0 {
+                let _ = workspace::record_game_play_time(&ws_watch, &gid_watch, elapsed);
+            }
+            let _ = app_watch.emit("game-playtime-updated", &gid_watch);
+        });
         Ok(None)
     }
 }
@@ -415,10 +435,109 @@ fn open_path_in_explorer(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn get_sunshine_status(
+    sunshine_mgr: State<'_, SunshineManager>,
+    workspace_path: String,
+) -> SunshineStatus {
+    let ws = PathBuf::from(&workspace_path);
+    sunshine::get_sunshine_status(&ws, &sunshine_mgr)
+}
+
+#[tauri::command]
+async fn install_sunshine(
+    app: AppHandle,
+    sunshine_mgr: State<'_, SunshineManager>,
+    workspace_path: String,
+    github_token: Option<String>,
+) -> Result<SunshineStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    sunshine::install_portable_sunshine(&app, &ws, &sunshine_mgr, github_token.as_deref()).await
+}
+
+#[tauri::command]
+fn start_sunshine(
+    sunshine_mgr: State<'_, SunshineManager>,
+    workspace_path: String,
+) -> Result<SunshineStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    let settings = sunshine::load_sunshine_settings(&ws);
+    sunshine_mgr.start_managed(&ws, &settings)?;
+    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+}
+
+#[tauri::command]
+fn stop_sunshine(
+    sunshine_mgr: State<'_, SunshineManager>,
+    workspace_path: String,
+) -> Result<SunshineStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    let _ = sunshine_mgr.stop_managed()?;
+    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+}
+
+#[tauri::command]
+fn save_sunshine_settings(
+    sunshine_mgr: State<'_, SunshineManager>,
+    workspace_path: String,
+    settings: SunshineSettings,
+) -> Result<SunshineStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    let saved = sunshine::ensure_sunshine_config_files(&ws, &settings)?;
+    sunshine_mgr.update_stop_on_exit(saved.stop_on_exit);
+    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+}
+
+#[tauri::command]
+fn sync_sunshine_apps(
+    sunshine_mgr: State<'_, SunshineManager>,
+    workspace_path: String,
+) -> Result<SunshineStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    let settings = sunshine::load_sunshine_settings(&ws);
+    sunshine::sync_sunshine_apps_json(&ws, settings.sync_favorites_to_moonlight)?;
+    Ok(sunshine::get_sunshine_status(&ws, &sunshine_mgr))
+}
+
+#[tauri::command]
+async fn pair_sunshine_pin(
+    workspace_path: String,
+    pin: String,
+    client_name: Option<String>,
+) -> Result<String, String> {
+    let ws = PathBuf::from(&workspace_path);
+    sunshine::pair_moonlight_pin(&ws, &pin, client_name.as_deref()).await
+}
+
+#[tauri::command]
+async fn list_sunshine_clients(workspace_path: String) -> Result<Vec<SunshinePairedClient>, String> {
+    let ws = PathBuf::from(&workspace_path);
+    sunshine::list_paired_clients(&ws).await
+}
+
+#[tauri::command]
+async fn unpair_sunshine_client(workspace_path: String, uuid: String) -> Result<(), String> {
+    let ws = PathBuf::from(&workspace_path);
+    sunshine::unpair_moonlight_client(&ws, &uuid).await
+}
+
+#[tauri::command]
+async fn install_vigembus(github_token: Option<String>) -> Result<String, String> {
+    sunshine::download_and_launch_vigembus(github_token.as_deref()).await
+}
+
+#[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| format!("Erro ao abrir URL '{}': {}", url, e))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(EmbedManager::new())
+        .manage(SunshineManager::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_fs::init())
@@ -433,6 +552,9 @@ pub fn run() {
             WindowEvent::CloseRequested { .. } => {
                 if let Some(mgr) = window.app_handle().try_state::<EmbedManager>() {
                     mgr.shutdown_on_app_exit();
+                }
+                if let Some(sun) = window.app_handle().try_state::<SunshineManager>() {
+                    sun.shutdown_on_app_exit();
                 }
             }
             _ => {}
@@ -469,6 +591,17 @@ pub fn run() {
             save_and_apply_controller_config,
             open_emulator_gui,
             open_path_in_explorer,
+            get_sunshine_status,
+            install_sunshine,
+            start_sunshine,
+            stop_sunshine,
+            save_sunshine_settings,
+            sync_sunshine_apps,
+            pair_sunshine_pin,
+            list_sunshine_clients,
+            unpair_sunshine_client,
+            install_vigembus,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao executar ZeroLauncher");

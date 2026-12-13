@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Cast,
   Columns3,
   Cpu,
   Gamepad2,
@@ -19,6 +20,7 @@ export type ListDensity = "comfortable" | "compact";
 export type OptionalColumnKey =
   | "emulator"
   | "genre"
+  | "playTime"
   | "playCount"
   | "lastPlayed"
   | "size";
@@ -28,6 +30,7 @@ export type VisibleColumnsMap = Record<OptionalColumnKey, boolean>;
 export const OPTIONAL_COLUMNS: { key: OptionalColumnKey; label: string }[] = [
   { key: "emulator", label: "Emulador" },
   { key: "genre", label: "Gênero" },
+  { key: "playTime", label: "Tempo Jogado" },
   { key: "playCount", label: "Jogado" },
   { key: "lastPlayed", label: "Última Vez" },
   { key: "size", label: "Tamanho" },
@@ -36,6 +39,7 @@ export const OPTIONAL_COLUMNS: { key: OptionalColumnKey; label: string }[] = [
 export const DEFAULT_VISIBLE_COLUMNS: VisibleColumnsMap = {
   emulator: true,
   genre: true,
+  playTime: true,
   playCount: true,
   lastPlayed: true,
   size: true,
@@ -53,6 +57,8 @@ interface TopBarProps {
   isScanning: boolean;
   onScanGames: () => void;
   onOpenEmulators: () => void;
+  onOpenStreaming: () => void;
+  sunshineRunning: boolean;
   onOpenControls: () => void;
   onOpenSettings: () => void;
   installedEmulatorsCount: number;
@@ -76,6 +82,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   isScanning,
   onScanGames,
   onOpenEmulators,
+  onOpenStreaming,
+  sunshineRunning,
   onOpenControls,
   onOpenSettings,
   installedEmulatorsCount,
@@ -314,7 +322,29 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
 
-          {/* Controls & Settings */}
+          {/* Streaming (Sunshine / Moonlight), Controls & Settings */}
+          <button
+            type="button"
+            onClick={onOpenStreaming}
+            title={
+              sunshineRunning
+                ? "Streaming Sunshine (Online — clique para parear Moonlight)"
+                : "Streaming Remoto (Sunshine + Moonlight)"
+            }
+            aria-label="Streaming Remoto"
+            className={cn(
+              "relative inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border transition-colors cursor-pointer",
+              sunshineRunning
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                : "border-[#242838] bg-[#13151d] text-[#8b92a8] hover:bg-[#1a1d28] hover:text-[#f3f4f6]"
+            )}
+          >
+            <Cast className="h-3.5 w-3.5" />
+            {sunshineRunning && (
+              <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#0b0c10]" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onOpenControls}

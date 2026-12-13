@@ -20,6 +20,7 @@ import { getCoverImageUrl } from "@/services/api";
 import {
   cn,
   formatBytes,
+  formatPlayTime,
   formatRelativeLastPlayed,
   getGameInitials,
   parseRomFilenameMeta,
@@ -31,6 +32,7 @@ export type SortColumn =
   | "title"
   | "console_id"
   | "genre"
+  | "play_time_seconds"
   | "play_count"
   | "last_played"
   | "file_size_bytes";
@@ -49,6 +51,7 @@ interface GameListProps {
   density: ListDensity;
   visibleColumns: VisibleColumnsMap;
   keyboardNavEnabled: boolean;
+  gamepadConnected?: boolean;
   onSelectGame: (game: GameEntry) => void;
   onViewAddons: (game: GameEntry) => void;
   onQuickPlay: (game: GameEntry) => void;
@@ -117,6 +120,7 @@ export const GameList: React.FC<GameListProps> = ({
   density,
   visibleColumns,
   keyboardNavEnabled,
+  gamepadConnected = false,
   onSelectGame,
   onViewAddons,
   onQuickPlay,
@@ -231,6 +235,9 @@ export const GameList: React.FC<GameListProps> = ({
           }
           break;
         }
+        case "play_time_seconds":
+          cmp = (a.play_time_seconds ?? 0) - (b.play_time_seconds ?? 0);
+          break;
         case "play_count":
           cmp = a.play_count - b.play_count;
           break;
@@ -476,27 +483,68 @@ export const GameList: React.FC<GameListProps> = ({
         </div>
 
         <div className="hidden items-center gap-3 text-[11px] text-[#8b92a8] md:flex">
-          <span className="inline-flex items-center gap-1">
-            <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
-              ↑
-            </kbd>
-            <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
-              ↓
-            </kbd>
-            navegar
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
-              Enter
-            </kbd>
-            jogar
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
-              /
-            </kbd>
-            buscar
-          </span>
+          {gamepadConnected ? (
+            <>
+              <span className="inline-flex items-center gap-1 text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Controle ativo:
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  ↑↓
+                </kbd>
+                navegar
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  A / ✕
+                </kbd>
+                jogar
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  X / □
+                </kbd>
+                detalhes
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  Y / △
+                </kbd>
+                favorito
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  LB/RB
+                </kbd>
+                consoles
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  ↑
+                </kbd>
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  ↓
+                </kbd>
+                navegar
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  Enter
+                </kbd>
+                jogar
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-[#242838] bg-[#13151d] px-1.5 py-0.5 font-mono text-[10px] text-[#f3f4f6]">
+                  /
+                </kbd>
+                buscar
+              </span>
+            </>
+          )}
         </div>
       </div>
 
@@ -544,6 +592,17 @@ export const GameList: React.FC<GameListProps> = ({
                       <div className="inline-flex items-center gap-1">
                         <span>Gênero</span>
                         {renderSortIndicator("genre")}
+                      </div>
+                    </th>
+                  )}
+                  {visibleColumns.playTime && (
+                    <th
+                      onClick={() => handleSort("play_time_seconds")}
+                      className="cursor-pointer whitespace-nowrap px-3 py-3 text-right transition-colors hover:text-[#f3f4f6]"
+                    >
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <span>Tempo Jogado</span>
+                        {renderSortIndicator("play_time_seconds")}
                       </div>
                     </th>
                   )}
@@ -642,6 +701,7 @@ export const GameList: React.FC<GameListProps> = ({
                     <tr
                       key={game.id}
                       data-game-card="true"
+                      data-game-id={game.id}
                       data-index={idx}
                       tabIndex={0}
                       onClick={() => setSelectedIndex(idx)}
@@ -782,6 +842,21 @@ export const GameList: React.FC<GameListProps> = ({
                           )}
                         >
                           {game.genre || "—"}
+                        </td>
+                      )}
+
+                      {/* 5b. Play Time */}
+                      {visibleColumns.playTime && (
+                        <td
+                          className={cn(
+                            "whitespace-nowrap px-3 text-right text-xs tabular-nums",
+                            rowPad,
+                            (game.play_time_seconds ?? 0) > 0
+                              ? "font-medium text-indigo-200"
+                              : "text-[#8b92a8]/60"
+                          )}
+                        >
+                          {formatPlayTime(game.play_time_seconds)}
                         </td>
                       )}
 

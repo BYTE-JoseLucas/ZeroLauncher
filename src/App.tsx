@@ -16,6 +16,7 @@ import { GameAddonsModal } from "@/components/GameAddonsModal";
 import { EmulatorsDrawer } from "@/components/EmulatorsDrawer";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ControlsModal } from "@/components/ControlsModal";
+import { SunshineModal } from "@/components/SunshineModal";
 import {
   EMBEDDED_TOP_BAR_HEIGHT,
   EmbeddedGameBar,
@@ -41,6 +42,7 @@ import {
   type MetadataProgressEvent,
   type MetadataSettings,
   type ReleaseCheckResult,
+  type SunshineStatus,
   type UpdateGamePayload,
 } from "@/types";
 
@@ -91,8 +93,10 @@ export const App: React.FC = () => {
   const [isScanning, setIsScanning] = useState(false);
   const [isScrapingAll, setIsScrapingAll] = useState(false);
   const [emulatorsOpen, setEmulatorsOpen] = useState(false);
+  const [streamingOpen, setStreamingOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sunshineStatus, setSunshineStatus] = useState<SunshineStatus | null>(null);
 
   const [downloads, setDownloads] = useState<Record<string, DownloadProgressEvent>>({});
   const [releaseChecks, setReleaseChecks] = useState<Record<string, ReleaseCheckResult>>({});
@@ -118,14 +122,30 @@ export const App: React.FC = () => {
 
   const refreshLibraryData = useCallback(
     async (wsPath: string, currentSettings: MetadataSettings) => {
-      const [emuList, cachedGames, loadedCtrlCfg] = await Promise.all([
+      const [emuList, cachedGames, loadedCtrlCfg, loadedSunshine] = await Promise.all([
         api.getEmulatorsStatus(wsPath, currentSettings.catalog_url),
         api.getCachedGames(wsPath),
         api.getControllerConfig(wsPath).catch(() => DEFAULT_CONTROLLER_CONFIG),
+        api.getSunshineStatus(wsPath).catch(() => null),
       ]);
       setEmulators(emuList);
       setGames(cachedGames);
       setControllerConfig(loadedCtrlCfg);
+      if (loadedSunshine) {
+        setSunshineStatus(loadedSunshine);
+        if (
+          loadedSunshine.installed &&
+          loadedSunshine.settings.auto_start &&
+          !loadedSunshine.running
+        ) {
+          api
+            .startSunshine(wsPath)
+            .then((started) => setSunshineStatus(started))
+            .catch(() => {
+              // ignore silent auto-start failure
+            });
+        }
+      }
       return cachedGames;
     },
     []
@@ -262,12 +282,27 @@ export const App: React.FC = () => {
       }
     );
 
+    const unlistenPlaytime = listen<string>(
+      "game-playtime-updated",
+      () => {
+        if (workspacePath) {
+          api
+            .getCachedGames(workspacePath)
+            .then((refreshed) => setGames(refreshed))
+            .catch(() => {
+              // ignore silent refresh error
+            });
+        }
+      }
+    );
+
     return () => {
       unlistenDownload.then((fn) => fn());
       unlistenScrape.then((fn) => fn());
       unlistenSession.then((fn) => fn());
+      unlistenPlaytime.then((fn) => fn());
     };
-  }, [showToast]);
+  }, [showToast, workspacePath]);
 
   // Global keyboard shortcuts: `/` focuses search, `Escape` clears search
   useEffect(() => {
@@ -275,6 +310,7 @@ export const App: React.FC = () => {
       if (
         e.key === "/" &&
         !emulatorsOpen &&
+        !streamingOpen &&
         !controlsOpen &&
         !settingsOpen &&
         !selectedGameId &&
@@ -286,6 +322,7 @@ export const App: React.FC = () => {
       } else if (
         e.key === "Escape" &&
         !emulatorsOpen &&
+        !streamingOpen &&
         !controlsOpen &&
         !settingsOpen &&
         !selectedGameId &&
@@ -297,7 +334,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [emulatorsOpen, controlsOpen, settingsOpen, selectedGameId, searchQuery]);
+  }, [emulatorsOpen, streamingOpen, controlsOpen, settingsOpen, selectedGameId, searchQuery]);
 
   const handleChangeDensity = useCallback((next: ListDensity) => {
     setDensity(next);
@@ -765,24 +802,47 @@ export const App: React.FC = () => {
     [games]
   );
 
-  useGamepadNavigation({
+  const hasOpenOverlay =
+    Boolean(selectedGame) ||
+    Boolean(addonsGameId) ||
+    emulatorsOpen ||
+    streamingOpen ||
+    settingsOpen;
+
+  const { gamepadConnected } = useGamepadNavigation({
     enabled:
       Boolean(workspacePath) &&
       !activeSession &&
-      !emulatorsOpen &&
       !controlsOpen &&
-      !settingsOpen &&
-      !addonsGameId &&
       controllerConfig.enable_ui_gamepad,
+    hasOpenOverlay,
     hasOpenDetailModal: Boolean(selectedGame),
     selectedConsole,
     consoleTabs: visibleConsoleTabs,
     onSelectConsole: setSelectedConsole,
-    onCloseDetailModal: () => setSelectedGameId(null),
+    onCloseActiveOverlay: () => {
+      if (addonsGameId) setAddonsGameId(null);
+      else if (selectedGameId) setSelectedGameId(null);
+      else if (streamingOpen) setStreamingOpen(false);
+      else if (emulatorsOpen) setEmulatorsOpen(false);
+      else if (settingsOpen) setSettingsOpen(false);
+    },
     onPlaySelectedGame: () => {
       if (selectedGame && selectedGameEmulator?.installed) {
         void handleLaunchGame(selectedGame);
       }
+    },
+    onOpenGameDetails: (gameId) => {
+      setSelectedGameId(gameId);
+    },
+    onToggleFavoriteById: (gameId) => {
+      const target = games.find((g) => g.id === gameId);
+      if (target) {
+        void handleToggleFavorite(target);
+      }
+    },
+    onToggleOnlyFavorites: () => {
+      setOnlyFavorites((v) => !v);
     },
   });
 
@@ -837,6 +897,8 @@ export const App: React.FC = () => {
         isScanning={isScanning}
         onScanGames={handleScanGames}
         onOpenEmulators={() => setEmulatorsOpen(true)}
+        onOpenStreaming={() => setStreamingOpen(true)}
+        sunshineRunning={Boolean(sunshineStatus?.running)}
         onOpenControls={() => setControlsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         installedEmulatorsCount={installedEmulatorsCount}
@@ -927,11 +989,13 @@ export const App: React.FC = () => {
           keyboardNavEnabled={
             !activeSession &&
             !emulatorsOpen &&
+            !streamingOpen &&
             !controlsOpen &&
             !settingsOpen &&
             !selectedGameId &&
             !addonsGameId
           }
+          gamepadConnected={gamepadConnected}
           onSelectGame={(g) => setSelectedGameId(g.id)}
           onViewAddons={(g) => setAddonsGameId(g.id)}
           onQuickPlay={handleLaunchGame}
@@ -992,6 +1056,17 @@ export const App: React.FC = () => {
           }
         }}
         onOpenFolder={handleOpenFolder}
+      />
+
+      <SunshineModal
+        open={streamingOpen}
+        onClose={() => setStreamingOpen(false)}
+        workspacePath={workspacePath}
+        githubToken={settings.github_token}
+        status={sunshineStatus}
+        onStatusChange={setSunshineStatus}
+        onOpenFolder={handleOpenFolder}
+        onNotify={showToast}
       />
 
       <ControlsModal

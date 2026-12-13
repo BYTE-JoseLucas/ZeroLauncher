@@ -279,6 +279,7 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
                     developer: None,
                     genre: None,
                     play_count: 0,
+                    play_time_seconds: 0,
                     last_played: None,
                     favorite: false,
                     custom_edited: false,

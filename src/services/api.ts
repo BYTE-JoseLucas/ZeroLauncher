@@ -15,6 +15,9 @@ import {
   type MetadataSettings,
   type ReleaseCheckResult,
   type ScanResult,
+  type SunshinePairedClient,
+  type SunshineSettings,
+  type SunshineStatus,
   type UpdateGamePayload,
   type WorkspaceStatus,
 } from "@/types";
@@ -265,4 +268,51 @@ export const api = {
 
   openPathInExplorer: (path: string) =>
     invoke<void>("open_path_in_explorer", { path }),
+
+  getSunshineStatus: (workspacePath: string) =>
+    invoke<SunshineStatus>("get_sunshine_status", { workspacePath }),
+
+  installSunshine: (workspacePath: string, githubToken?: string) =>
+    invoke<SunshineStatus>("install_sunshine", {
+      workspacePath,
+      githubToken: githubToken || null,
+    }),
+
+  startSunshine: (workspacePath: string) =>
+    invoke<SunshineStatus>("start_sunshine", { workspacePath }),
+
+  stopSunshine: (workspacePath: string) =>
+    invoke<SunshineStatus>("stop_sunshine", { workspacePath }),
+
+  saveSunshineSettings: (workspacePath: string, settings: SunshineSettings) =>
+    invoke<SunshineStatus>("save_sunshine_settings", {
+      workspacePath,
+      settings,
+    }),
+
+  syncSunshineApps: (workspacePath: string) =>
+    invoke<SunshineStatus>("sync_sunshine_apps", { workspacePath }),
+
+  pairSunshinePin: (
+    workspacePath: string,
+    pin: string,
+    clientName?: string
+  ) =>
+    invoke<string>("pair_sunshine_pin", {
+      workspacePath,
+      pin,
+      clientName: clientName || null,
+    }),
+
+  listSunshineClients: (workspacePath: string) =>
+    invoke<SunshinePairedClient[]>("list_sunshine_clients", { workspacePath }),
+
+  unpairSunshineClient: (workspacePath: string, uuid: string) =>
+    invoke<void>("unpair_sunshine_client", { workspacePath, uuid }),
+
+  installVigembus: (githubToken?: string) =>
+    invoke<string>("install_vigembus", { githubToken: githubToken || null }),
+
+  openExternalUrl: (url: string) =>
+    invoke<void>("open_external_url", { url }),
 };

@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 
 pub const MANIFEST_FILENAME: &str = "zerolauncher-library.json";
 pub const EMULATORS_DIR: &str = ".emulators";
+pub const TOOLS_DIR: &str = ".tools";
 pub const METADATA_DIR: &str = ".metadata";
 pub const COVERS_DIR: &str = "covers";
 pub const CACHE_FILENAME: &str = "library-cache.json";
+pub const PLAYTIME_FILENAME: &str = "playtime.json";
 
 pub fn manifest_path(workspace: &Path) -> PathBuf {
     workspace.join(MANIFEST_FILENAME)
@@ -21,6 +23,14 @@ pub fn manifest_path(workspace: &Path) -> PathBuf {
 
 pub fn emulators_dir(workspace: &Path) -> PathBuf {
     workspace.join(EMULATORS_DIR)
+}
+
+pub fn tools_dir(workspace: &Path) -> PathBuf {
+    workspace.join(TOOLS_DIR)
+}
+
+pub fn sunshine_dir(workspace: &Path) -> PathBuf {
+    tools_dir(workspace).join("sunshine")
 }
 
 pub fn metadata_dir(workspace: &Path) -> PathBuf {
@@ -33,6 +43,10 @@ pub fn covers_dir(workspace: &Path) -> PathBuf {
 
 pub fn cache_path(workspace: &Path) -> PathBuf {
     metadata_dir(workspace).join(CACHE_FILENAME)
+}
+
+pub fn playtime_path(workspace: &Path) -> PathBuf {
+    metadata_dir(workspace).join(PLAYTIME_FILENAME)
 }
 
 pub fn console_dir(workspace: &Path, console_id: &str) -> PathBuf {
@@ -132,8 +146,91 @@ pub fn save_manifest(workspace: &Path, manifest: &LibraryManifest) -> Result<(),
         .map_err(|e| format!("Erro ao gravar {}: {}", path.display(), e))
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct PlayTimeRecord {
+    title: String,
+    console_id: String,
+    play_time_seconds: u64,
+    #[serde(default)]
+    play_count: u32,
+    last_played: Option<String>,
+    updated_at: String,
+}
+
+fn load_playtime_map(workspace: &Path) -> HashMap<String, PlayTimeRecord> {
+    fs::read_to_string(playtime_path(workspace))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<HashMap<String, PlayTimeRecord>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_playtime_map(
+    workspace: &Path,
+    map: &HashMap<String, PlayTimeRecord>,
+) -> Result<(), String> {
+    let meta = metadata_dir(workspace);
+    fs::create_dir_all(&meta).map_err(|e| format!("Erro ao criar .metadata: {}", e))?;
+    let serialized = serde_json::to_string_pretty(map)
+        .map_err(|e| format!("Erro ao serializar {}: {}", PLAYTIME_FILENAME, e))?;
+    fs::write(playtime_path(workspace), serialized)
+        .map_err(|e| format!("Erro ao gravar {}: {}", PLAYTIME_FILENAME, e))
+}
+
+/// Adds `elapsed_seconds` to a game's total play time inside both `library-cache.json`
+/// and the portable `.metadata/playtime.json` ledger so opening the library folder on
+/// any PC always restores every game's accumulated play time.
+pub fn record_game_play_time(
+    workspace: &Path,
+    game_id: &str,
+    elapsed_seconds: u64,
+) -> Result<u64, String> {
+    if elapsed_seconds == 0 {
+        return Ok(0);
+    }
+
+    let now_iso = Utc::now().to_rfc3339();
+    let mut cache = load_library_cache(workspace)?;
+    let mut pt_map = load_playtime_map(workspace);
+
+    let mut new_total = elapsed_seconds;
+    if let Some(game) = cache.games.iter_mut().find(|g| g.id == game_id) {
+        let base = pt_map
+            .get(game_id)
+            .map(|r| r.play_time_seconds.max(game.play_time_seconds))
+            .unwrap_or(game.play_time_seconds);
+        new_total = base.saturating_add(elapsed_seconds);
+        game.play_time_seconds = new_total;
+        game.last_played = Some(now_iso.clone());
+
+        pt_map.insert(
+            game_id.to_string(),
+            PlayTimeRecord {
+                title: game.title.clone(),
+                console_id: game.console_id.clone(),
+                play_time_seconds: new_total,
+                play_count: game.play_count,
+                last_played: game.last_played.clone(),
+                updated_at: now_iso.clone(),
+            },
+        );
+
+        cache.updated_at = now_iso;
+        save_library_cache(workspace, &cache)?;
+        let _ = save_playtime_map(workspace, &pt_map);
+    } else if let Some(rec) = pt_map.get_mut(game_id) {
+        new_total = rec.play_time_seconds.saturating_add(elapsed_seconds);
+        rec.play_time_seconds = new_total;
+        rec.last_played = Some(now_iso.clone());
+        rec.updated_at = now_iso;
+        let _ = save_playtime_map(workspace, &pt_map);
+    }
+
+    Ok(new_total)
+}
+
 pub fn hydrate_game_paths(workspace: &Path, games: &mut [GameEntry]) {
     let covers = covers_dir(workspace);
+    let pt_map = load_playtime_map(workspace);
     for game in games.iter_mut() {
         let rom_abs = workspace.join(&game.rom_rel_path);
         game.rom_full_path = rom_abs.to_string_lossy().to_string();
@@ -147,6 +244,18 @@ pub fn hydrate_game_paths(workspace: &Path, games: &mut [GameEntry]) {
             }
         } else {
             game.cover_full_path = None;
+        }
+
+        if let Some(rec) = pt_map.get(&game.id) {
+            if rec.play_time_seconds > game.play_time_seconds {
+                game.play_time_seconds = rec.play_time_seconds;
+            }
+            if rec.play_count > game.play_count {
+                game.play_count = rec.play_count;
+            }
+            if game.last_played.is_none() && rec.last_played.is_some() {
+                game.last_played = rec.last_played.clone();
+            }
         }
     }
 }
@@ -360,5 +469,66 @@ pub fn validate_workspace(workspace_path: &str) -> Result<WorkspaceStatus, Strin
             game_count: 0,
             error: Some(err),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_playtime_persists_portably_across_cache_rebuild() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_test_playtime_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(console_games_dir(&tmp, "snes")).unwrap();
+        let rom_path = console_games_dir(&tmp, "snes").join("Chrono Trigger.sfc");
+        fs::write(&rom_path, b"rom").unwrap();
+
+        let game_id = crate::scanner::compute_game_id("snes", "snes/games/Chrono Trigger.sfc");
+        let cache = LibraryCache {
+            schema_version: 1,
+            updated_at: Utc::now().to_rfc3339(),
+            games: vec![GameEntry {
+                id: game_id.clone(),
+                console_id: "snes".to_string(),
+                rom_rel_path: "snes/games/Chrono Trigger.sfc".to_string(),
+                rom_full_path: rom_path.to_string_lossy().to_string(),
+                rom_filename: "Chrono Trigger.sfc".to_string(),
+                file_size_bytes: 3,
+                clean_title: "Chrono Trigger".to_string(),
+                title: "Chrono Trigger".to_string(),
+                description: None,
+                cover_file: None,
+                cover_full_path: None,
+                release_year: None,
+                developer: None,
+                genre: None,
+                play_count: 1,
+                play_time_seconds: 0,
+                last_played: None,
+                favorite: false,
+                custom_edited: false,
+                metadata_source: None,
+            }],
+        };
+        save_library_cache(&tmp, &cache).unwrap();
+
+        let t1 = record_game_play_time(&tmp, &game_id, 125).unwrap();
+        assert_eq!(t1, 125);
+        let t2 = record_game_play_time(&tmp, &game_id, 300).unwrap();
+        assert_eq!(t2, 425);
+        assert!(playtime_path(&tmp).is_file());
+
+        // Simulate opening the workspace folder on another PC after rebuilding library-cache.json
+        let _ = fs::remove_file(cache_path(&tmp));
+        let cat = load_embedded_catalog().unwrap();
+        let scanned = crate::scanner::scan_workspace_games(&tmp, &cat).unwrap();
+        let restored = scanned.games.iter().find(|g| g.id == game_id).unwrap();
+        assert_eq!(restored.play_time_seconds, 425);
+        assert_eq!(restored.play_count, 1);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

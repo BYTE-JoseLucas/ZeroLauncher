@@ -90,6 +90,7 @@ export interface GameEntry {
   developer: string | null;
   genre: string | null;
   play_count: number;
+  play_time_seconds: number;
   last_played: string | null;
   favorite: boolean;
   custom_edited: boolean;
@@ -300,3 +301,52 @@ export const DEFAULT_METADATA_SETTINGS: MetadataSettings = {
   github_token: "",
   embed_games: true,
 };
+
+export interface SunshineSettings {
+  host_name: string;
+  port: number;
+  encoder: "auto" | "nvenc" | "amf" | "quicksync" | "software" | string;
+  upnp: boolean;
+  stop_on_exit: boolean;
+  auto_start: boolean;
+  sync_favorites_to_moonlight: boolean;
+  api_user: string;
+  api_pass: string;
+}
+
+export interface SunshinePairedClient {
+  uuid: string;
+  name: string;
+}
+
+export interface SunshineStatus {
+  installed: boolean;
+  install_mode: "portable" | "system" | "none" | string;
+  version: string | null;
+  executable_path: string | null;
+  config_dir: string;
+  running: boolean;
+  managed_by_launcher: boolean;
+  pid: number | null;
+  web_ui_url: string;
+  lan_ip: string | null;
+  tailscale_ip: string | null;
+  vigembus_installed: boolean;
+  synced_apps_count: number;
+  settings: SunshineSettings;
+}
+
+export interface SunshineProgressEvent {
+  phase:
+    | "resolving"
+    | "downloading"
+    | "extracting"
+    | "configuring"
+    | "completed"
+    | "error"
+    | string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number;
+  message: string;
+}

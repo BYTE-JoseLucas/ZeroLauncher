@@ -16,6 +16,21 @@ export function formatBytes(bytes: number): string {
   return `${val >= 100 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
 }
 
+export function formatPlayTime(seconds?: number | null): string {
+  if (!seconds || seconds <= 0) return "—";
+  const total = Math.floor(seconds);
+  if (total < 60) {
+    return `${total}s`;
+  }
+  const totalMins = Math.floor(total / 60);
+  if (totalMins < 60) {
+    return `${totalMins} min`;
+  }
+  const hours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}
+
 export function formatLastPlayed(iso?: string | null): string {
   if (!iso) return "Nunca jogado";
   try {

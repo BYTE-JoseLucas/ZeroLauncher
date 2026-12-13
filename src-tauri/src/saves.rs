@@ -68,18 +68,76 @@ fn emulator_save_search_dirs(workspace: &Path, console_id: &str) -> Vec<PathBuf>
         "gamecube" => vec![
             saves_root.join("StateSaves"),
             saves_root.join("GC"),
+            saves_root.join("Wii"),
             emu_dir.join("User").join("StateSaves"),
             emu_dir.join("User").join("GC"),
+            emu_dir.join("User").join("Wii"),
         ],
         "switch" => vec![
             saves_root.join("user_save"),
             emu_dir.join("portable").join("bis").join("user").join("save"),
         ],
+        "switch_eden" => vec![
+            saves_root.join("user_save"),
+            emu_dir.join("user").join("nand").join("user").join("save"),
+        ],
+        "psp" => vec![
+            saves_root.join("PPSSPP_STATE"),
+            saves_root.join("SAVEDATA"),
+            emu_dir.join("memstick").join("PSP").join("PPSSPP_STATE"),
+            emu_dir.join("memstick").join("PSP").join("SAVEDATA"),
+        ],
+        "gba" => vec![saves_root, emu_dir.join("saves")],
+        "nes" => vec![
+            saves_root.clone(),
+            saves_root.join("SaveStates"),
+            emu_dir.join("Saves"),
+            emu_dir.join("SaveStates"),
+        ],
+        "wiiu" => vec![
+            saves_root.join("usr_save"),
+            emu_dir.join("portable").join("mlc01").join("usr").join("save"),
+        ],
+        "ps3" => vec![
+            saves_root.join("savedata"),
+            emu_dir
+                .join("dev_hdd0")
+                .join("home")
+                .join("00000001")
+                .join("savedata"),
+        ],
+        "nds" => vec![saves_root, emu_dir.join("saves")],
+        "3ds" => vec![saves_root.join("sdmc"), emu_dir.join("user").join("sdmc")],
+        "dreamcast" => vec![saves_root.join("data"), emu_dir.join("data")],
+        "n64" => vec![
+            saves_root.clone(),
+            saves_root.join("states"),
+            emu_dir.join("Save").join("Game"),
+            emu_dir.join("Save").join("State"),
+        ],
+        "megadrive" => vec![saves_root, emu_dir.join("saves")],
+        "xbox360" => vec![saves_root, emu_dir.join("content")],
+        "xbox" => vec![saves_root, emu_dir.join("saves")],
+        "psvita" => vec![
+            saves_root.join("savedata"),
+            emu_dir
+                .join("data")
+                .join("ux0")
+                .join("user")
+                .join("00")
+                .join("savedata"),
+        ],
+        "ps4" => vec![saves_root, emu_dir.join("user").join("savedata")],
         _ => vec![saves_root],
     }
 }
 
 fn is_savestate_file(name_lower: &str) -> bool {
+    let is_numbered = |prefix: &[u8; 3]| -> bool {
+        name_lower.len() > 4
+            && name_lower.as_bytes()[name_lower.len() - 4..name_lower.len() - 1] == *prefix
+            && name_lower.as_bytes()[name_lower.len() - 1].is_ascii_digit()
+    };
     name_lower.ends_with(".000")
         || name_lower.ends_with(".001")
         || name_lower.ends_with(".sav")
@@ -87,6 +145,11 @@ fn is_savestate_file(name_lower: &str) -> bool {
         || name_lower.ends_with(".s01")
         || name_lower.ends_with(".s02")
         || name_lower.ends_with(".state")
+        || name_lower.ends_with(".mst")
+        || name_lower.ends_with(".ppst")
+        || is_numbered(b".ss")
+        || is_numbered(b".ml")
+        || is_numbered(b".st")
 }
 
 /// Snapshots the active emulator's save & savestate files for `rom_filename`
@@ -203,10 +266,13 @@ pub fn restore_game_saves_to_emulator(
 
     let saves_root = console_saves_dir(workspace, console_id);
     let target_state_dir = match console_id {
-        "snes" => saves_root.clone(),
+        "snes" | "gba" | "nds" | "megadrive" | "xbox360" | "xbox" | "ps4" => saves_root.clone(),
         "ps1" => saves_root.join("savestates"),
         "ps2" => saves_root.join("sstates"),
         "gamecube" => saves_root.join("StateSaves"),
+        "psp" => saves_root.join("PPSSPP_STATE"),
+        "nes" => saves_root.join("SaveStates"),
+        "n64" => saves_root.join("states"),
         _ => saves_root.clone(),
     };
     let _ = fs::create_dir_all(&target_state_dir);
@@ -640,37 +706,102 @@ pub fn inspect_console_system_files(
     status
 }
 
-/// Copies non-conflicting files from `src_dir` into `dst_dir` so existing saves
-/// are never lost before replacing `src_dir` with a directory junction.
-fn migrate_existing_files(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst_dir)
-        .map_err(|e| format!("Erro ao criar destino '{}': {}", dst_dir.display(), e))?;
+fn is_skippable_sync_file(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.starts_with('.')
+        || lower == "leia-me.txt"
+        || lower == "readme.txt"
+        || lower == "desktop.ini"
+        || lower == "thumbs.db"
+        || lower.ends_with(".lock")
+        || lower.ends_with(".tmp")
+}
 
-    let entries = fs::read_dir(src_dir)
-        .map_err(|e| format!("Erro ao ler '{}': {}", src_dir.display(), e))?;
-
+/// Recursively copies files from `src` to `dst` whenever the destination file is missing
+/// or strictly older than the source file. Never deletes files or overwrites newer data.
+fn sync_dir_one_way_newer(src: &Path, dst: &Path) {
+    if !src.is_dir() {
+        return;
+    }
+    let _ = fs::create_dir_all(dst);
+    let Ok(entries) = fs::read_dir(src) else {
+        return;
+    };
     for entry in entries.flatten() {
-        let src_path = entry.path();
-        let dst_path = dst_dir.join(entry.file_name());
-        if src_path.is_dir() {
-            migrate_existing_files(&src_path, &dst_path)?;
-        } else if !dst_path.exists() {
-            fs::copy(&src_path, &dst_path).map_err(|e| {
-                format!(
-                    "Erro ao migrar save '{}' para '{}': {}",
-                    src_path.display(),
-                    dst_path.display(),
-                    e
-                )
-            })?;
+        let Some(name_str) = entry.file_name().to_str().map(|s| s.to_string()) else {
+            continue;
+        };
+        if is_skippable_sync_file(&name_str) {
+            continue;
+        }
+        let sp = entry.path();
+        let dp = dst.join(&name_str);
+        if sp.is_dir() {
+            sync_dir_one_way_newer(&sp, &dp);
+        } else if sp.is_file() {
+            let should_copy = match (
+                fs::metadata(&sp).and_then(|m| m.modified()).ok(),
+                fs::metadata(&dp).and_then(|m| m.modified()).ok(),
+            ) {
+                (Some(st), Some(dt)) => st > dt,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if should_copy {
+                let _ = fs::copy(&sp, &dp);
+            }
         }
     }
-    Ok(())
+}
+
+/// Synchronizes two directories bidirectionally by copying missing or newer files in both
+/// directions. Safe no-op when `a` is already an NTFS junction pointing to `b`.
+pub fn sync_dir_bidirectional(a: &Path, b: &Path) {
+    #[cfg(windows)]
+    {
+        if junction::exists(a).unwrap_or(false) {
+            if let Ok(existing_target) = junction::get_target(a) {
+                let norm_existing = existing_target
+                    .to_string_lossy()
+                    .trim_start_matches(r"\\?\")
+                    .to_lowercase();
+                let norm_b = b
+                    .to_string_lossy()
+                    .trim_start_matches(r"\\?\")
+                    .to_lowercase();
+                if norm_existing == norm_b {
+                    return;
+                }
+            }
+        }
+    }
+    let _ = fs::create_dir_all(a);
+    let _ = fs::create_dir_all(b);
+    sync_dir_one_way_newer(a, b);
+    sync_dir_one_way_newer(b, a);
+}
+
+#[cfg(windows)]
+fn filesystem_supports_junctions(parent_dir: &Path, target_path: &Path) -> bool {
+    let probe = parent_dir.join(format!(
+        ".zl_jprobe_{}_{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    ));
+    let ok = junction::create(target_path, &probe).is_ok();
+    if ok {
+        let _ = junction::delete(&probe);
+        let _ = fs::remove_dir(&probe);
+    }
+    ok
 }
 
 /// Creates or repairs a Windows Directory Junction (`link_path` -> `target_path`)
 /// without requiring Administrator privileges.
-pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result<(), String> {
+/// Returns `Ok(true)` if an NTFS junction is active, or `Ok(false)` when running on a
+/// filesystem that does not support junctions (e.g., Google Drive `G:\`, exFAT, FAT32),
+/// in which case existing files are preserved intact and synced bidirectionally.
+pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result<bool, String> {
     fs::create_dir_all(target_path)
         .map_err(|e| format!("Erro ao criar pasta alvo '{}': {}", target_path.display(), e))?;
 
@@ -697,15 +828,26 @@ pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result
                     .trim_start_matches(r"\\?\")
                     .to_lowercase();
                 if norm_existing == norm_target {
-                    return Ok(());
+                    return Ok(true);
                 }
             }
             // Junction points to an old location (e.g. library was moved to another drive)
             let _ = junction::delete(link_path);
             let _ = fs::remove_dir(link_path);
-        } else if link_path.is_dir() {
-            // Migrate any pre-existing files safely before replacing with junction
-            migrate_existing_files(link_path, target_path)?;
+        }
+
+        // Before removing any existing directory, verify the drive supports NTFS junctions.
+        // On Google Drive (G:\) or exFAT, junctions fail; never destroy `link_path` there.
+        let parent_dir = link_path.parent().unwrap_or(link_path);
+        if !filesystem_supports_junctions(parent_dir, target_path) {
+            let _ = fs::create_dir_all(link_path);
+            sync_dir_bidirectional(link_path, target_path);
+            return Ok(false);
+        }
+
+        if link_path.is_dir() {
+            // Preserve every newer file in `target_path` before replacing with a junction
+            sync_dir_one_way_newer(link_path, target_path);
             fs::remove_dir_all(link_path).map_err(|e| {
                 format!(
                     "Erro ao substituir diretório '{}' por junction: {}",
@@ -715,26 +857,37 @@ pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result
             })?;
         }
 
-        // Note: on virtual filesystems that do not support NTFS junctions (e.g. Google Drive G:),
-        // fall back gracefully instead of failing emulator installation, because .ini/.cfg paths
-        // are also injected directly.
-        if let Err(err) = junction::create(target_path, link_path) {
-            // Ensure directory exists so emulator still works with ini-injected paths
-            let _ = fs::create_dir_all(link_path);
-            eprintln!(
-                "Aviso: não foi possível criar junction '{}' -> '{}': {} (usando redirecionamento via .ini/portable)",
-                link_path.display(),
-                target_path.display(),
-                err
-            );
+        match junction::create(target_path, link_path) {
+            Ok(()) => return Ok(true),
+            Err(err) => {
+                let _ = fs::create_dir_all(link_path);
+                sync_dir_bidirectional(link_path, target_path);
+                eprintln!(
+                    "Aviso: não foi possível criar junction '{}' -> '{}': {} (usando sincronização bidirecional)",
+                    link_path.display(),
+                    target_path.display(),
+                    err
+                );
+                return Ok(false);
+            }
         }
     }
 
     #[cfg(not(windows))]
     {
-        let _ = link_path;
+        let _ = fs::create_dir_all(link_path);
+        sync_dir_bidirectional(link_path, target_path);
+        Ok(false)
     }
+}
 
+/// Ensures `link_path` either points directly to `target_path` via an NTFS Directory Junction
+/// or stays bidirectionally synchronized with `target_path` on non-NTFS drives (e.g. Google Drive).
+fn ensure_linked_or_synced_dir(link_path: &Path, target_path: &Path) -> Result<(), String> {
+    let linked = ensure_directory_junction(link_path, target_path)?;
+    if !linked {
+        sync_dir_bidirectional(link_path, target_path);
+    }
     Ok(())
 }
 
@@ -749,9 +902,368 @@ fn ensure_marker_file(path: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Applies portable mode markers, `.ini`/`.cfg` config injection, and Directory Junctions
-/// so every emulator stores saves inside `<workspace>/<console>/saves/` and sees ROMs in
-/// `<workspace>/<console>/games/`.
+fn toml_quote(val: &str) -> String {
+    let escaped = val.replace('\\', "/").replace('"', "\\\"");
+    format!("\"{}\"", escaped)
+}
+
+/// Upserts key/value pairs inside a TOML file, either at the top-level (`section == None`)
+/// or inside `[section]`, while preserving all comments and unrelated sections/keys.
+fn upsert_toml_entries(
+    existing: &str,
+    section: Option<&str>,
+    entries: &[(&str, String)],
+) -> String {
+    let mut lines: Vec<String> = existing
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+    let mut pending: Vec<(&str, String)> = entries.to_vec();
+
+    match section {
+        None => {
+            let mut first_section_idx = lines.len();
+            for (idx, line) in lines.iter_mut().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    first_section_idx = idx;
+                    break;
+                }
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, _)) = trimmed.split_once('=') {
+                    let k_trim = k.trim();
+                    if let Some(pos) = pending.iter().position(|(pk, _)| pk.eq_ignore_ascii_case(k_trim))
+                    {
+                        let (pk, pv) = pending.remove(pos);
+                        *line = format!("{} = {}", pk, pv);
+                    }
+                }
+            }
+            if !pending.is_empty() {
+                let to_insert: Vec<String> = pending
+                    .into_iter()
+                    .map(|(k, v)| format!("{} = {}", k, v))
+                    .collect();
+                lines.splice(first_section_idx..first_section_idx, to_insert);
+            }
+        }
+        Some(sec_name) => {
+            let target_header = format!("[{}]", sec_name);
+            let mut in_section = false;
+            let mut found_section = false;
+            let mut insert_idx = lines.len();
+
+            for (idx, line) in lines.iter_mut().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    if in_section {
+                        insert_idx = idx;
+                        in_section = false;
+                    }
+                    if trimmed.eq_ignore_ascii_case(&target_header) {
+                        in_section = true;
+                        found_section = true;
+                        insert_idx = idx + 1;
+                    }
+                    continue;
+                }
+                if in_section {
+                    insert_idx = idx + 1;
+                    if trimmed.is_empty() || trimmed.starts_with('#') {
+                        continue;
+                    }
+                    if let Some((k, _)) = trimmed.split_once('=') {
+                        let k_trim = k.trim();
+                        if let Some(pos) =
+                            pending.iter().position(|(pk, _)| pk.eq_ignore_ascii_case(k_trim))
+                        {
+                            let (pk, pv) = pending.remove(pos);
+                            *line = format!("{} = {}", pk, pv);
+                        }
+                    }
+                }
+            }
+
+            if !pending.is_empty() {
+                if found_section {
+                    let to_insert: Vec<String> = pending
+                        .into_iter()
+                        .map(|(k, v)| format!("{} = {}", k, v))
+                        .collect();
+                    lines.splice(insert_idx..insert_idx, to_insert);
+                } else {
+                    if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
+                        lines.push(String::new());
+                    }
+                    lines.push(target_header);
+                    for (k, v) in pending {
+                        lines.push(format!("{} = {}", k, v));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out = lines.join("\r\n");
+    if !out.ends_with("\r\n") {
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// Upserts `Saves:` and `Games:` entries inside the `Paths` block of Ares's `settings.bml`.
+fn upsert_ares_bml_paths(existing: &str, saves_fwd: &str, games_fwd: &str) -> String {
+    let saves_val = format!("{}/", saves_fwd.trim_end_matches('/'));
+    let games_val = format!("{}/", games_fwd.trim_end_matches('/'));
+
+    let mut lines: Vec<String> = existing
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+    let mut found_paths = false;
+    let mut in_paths = false;
+    let mut insert_idx = lines.len();
+    let mut set_saves = false;
+    let mut set_games = false;
+
+    for (idx, line) in lines.iter_mut().enumerate() {
+        let is_top_level = !line.is_empty() && !line.starts_with(' ') && !line.starts_with('\t');
+        if is_top_level {
+            if in_paths {
+                insert_idx = idx;
+                in_paths = false;
+            }
+            if line.trim() == "Paths" {
+                found_paths = true;
+                in_paths = true;
+                insert_idx = idx + 1;
+            }
+            continue;
+        }
+        if in_paths {
+            insert_idx = idx + 1;
+            let trimmed = line.trim();
+            if trimmed.starts_with("Saves:") {
+                *line = format!("  Saves: {}", saves_val);
+                set_saves = true;
+            } else if trimmed.starts_with("Games:") {
+                *line = format!("  Games: {}", games_val);
+                set_games = true;
+            }
+        }
+    }
+
+    if found_paths {
+        let mut to_insert = Vec::new();
+        if !set_saves {
+            to_insert.push(format!("  Saves: {}", saves_val));
+        }
+        if !set_games {
+            to_insert.push(format!("  Games: {}", games_val));
+        }
+        if !to_insert.is_empty() {
+            lines.splice(insert_idx..insert_idx, to_insert);
+        }
+    } else {
+        if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
+            lines.push(String::new());
+        }
+        lines.push("Paths".to_string());
+        lines.push(format!("  Saves: {}", saves_val));
+        lines.push(format!("  Games: {}", games_val));
+    }
+
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+/// Upserts a top-level YAML key (e.g. `pref-path` in Vita3K `config.yml`).
+fn upsert_yaml_key(existing: &str, key: &str, value: &str) -> String {
+    let prefix = format!("{}:", key);
+    let formatted = format!("{}: \"{}\"", key, value.replace('\\', "/").replace('"', "\\\""));
+    let mut lines: Vec<String> = existing
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_string())
+        .collect();
+    let mut replaced = false;
+    for line in &mut lines {
+        if !line.starts_with(' ') && !line.starts_with('\t') && line.trim_start().starts_with(&prefix)
+        {
+            *line = formatted.clone();
+            replaced = true;
+            break;
+        }
+    }
+    if !replaced {
+        lines.push(formatted);
+    }
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Ensures Cemu `portable/settings.xml` includes `games_path` inside `<GamePaths>`.
+fn upsert_cemu_settings_xml_game_path(existing: &str, games_path: &str) -> String {
+    let escaped = xml_escape(games_path);
+    let entry_tag = format!("<Entry>{}</Entry>", escaped);
+    if existing.trim().is_empty() {
+        return format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<content>\r\n    <GamePaths>\r\n        {}\r\n    </GamePaths>\r\n</content>\r\n",
+            entry_tag
+        );
+    }
+    if existing.to_lowercase().contains(&entry_tag.to_lowercase()) {
+        return existing.to_string();
+    }
+    if let Some(pos) = existing.find("</GamePaths>") {
+        let mut out = String::with_capacity(existing.len() + entry_tag.len() + 16);
+        out.push_str(&existing[..pos]);
+        out.push_str("    ");
+        out.push_str(&entry_tag);
+        out.push_str("\r\n    ");
+        out.push_str(&existing[pos..]);
+        return out;
+    }
+    if let Some(pos) = existing.rfind("</content>") {
+        let mut out = String::with_capacity(existing.len() + entry_tag.len() + 64);
+        out.push_str(&existing[..pos]);
+        out.push_str("    <GamePaths>\r\n        ");
+        out.push_str(&entry_tag);
+        out.push_str("\r\n    </GamePaths>\r\n");
+        out.push_str(&existing[pos..]);
+        return out;
+    }
+    existing.to_string()
+}
+
+/// Moves stray battery/savestate files accidentally written inside `<console>/games/`
+/// cleanly into `<console>/saves/`, preserving whichever version is newer.
+fn migrate_stray_saves_from_games(
+    games_dir: &Path,
+    saves_dir: &Path,
+    exts: &[&str],
+    numbered_prefix: Option<&[u8; 3]>,
+) {
+    let _ = fs::create_dir_all(saves_dir);
+    let Ok(entries) = fs::read_dir(games_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        if !src.is_file() {
+            continue;
+        }
+        let Some(fname) = src.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = fname.to_lowercase();
+        let matches_ext = exts.iter().any(|ext| lower.ends_with(ext));
+        let matches_numbered = numbered_prefix.map_or(false, |pref| {
+            lower.len() > 4
+                && lower.as_bytes()[lower.len() - 4..lower.len() - 1] == *pref
+                && lower.as_bytes()[lower.len() - 1].is_ascii_digit()
+        });
+        if !matches_ext && !matches_numbered {
+            continue;
+        }
+        let dst = saves_dir.join(fname);
+        let should_copy = match (
+            fs::metadata(&src).and_then(|m| m.modified()).ok(),
+            fs::metadata(&dst).and_then(|m| m.modified()).ok(),
+        ) {
+            (Some(st), Some(dt)) => st >= dt,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if should_copy {
+            if fs::copy(&src, &dst).is_ok() {
+                let _ = fs::remove_file(&src);
+            }
+        } else {
+            let _ = fs::remove_file(&src);
+        }
+    }
+}
+
+fn find_first_file_matching(dir: &Path, predicate: impl Fn(&str) -> bool) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            let lower = name.to_lowercase();
+            if !is_skippable_sync_file(&lower) && predicate(&lower) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Synchronizes `.keys` files bidirectionally for Eden (`switch_eden/keys/` <-> `.emulators/switch_eden/user/keys/`).
+pub fn sync_eden_keys(workspace: &Path) {
+    let keys_dir = console_keys_dir(workspace, "switch_eden");
+    let emu_root = emulators_dir(workspace).join("switch_eden");
+    if !emu_root.is_dir() {
+        return;
+    }
+    let eden_keys = emu_root.join("user").join("keys");
+    let _ = fs::create_dir_all(&keys_dir);
+    let _ = fs::create_dir_all(&eden_keys);
+
+    let copy_keys = |src_dir: &Path, dst_dir: &Path| {
+        let Ok(entries) = fs::read_dir(src_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let src = entry.path();
+            if !src.is_file() {
+                continue;
+            }
+            let Some(name) = src.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.to_lowercase().ends_with(".keys") {
+                continue;
+            }
+            let dst = dst_dir.join(name);
+            let should_copy = match (
+                fs::metadata(&src).and_then(|m| m.modified()).ok(),
+                fs::metadata(&dst).and_then(|m| m.modified()).ok(),
+            ) {
+                (Some(st), Some(dt)) => st > dt,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if should_copy {
+                let _ = fs::copy(&src, &dst);
+            }
+        }
+    };
+
+    copy_keys(&keys_dir, &eden_keys);
+    copy_keys(&eden_keys, &keys_dir);
+}
+
+/// Applies portable mode markers, native config injection, Directory Junctions, and
+/// bidirectional sync fallback (for Google Drive / non-NTFS drives) across all 20 emulators
+/// so every emulator stores saves inside `<workspace>/<console>/saves/`, loads ROMs from
+/// `<workspace>/<console>/games/`, and respects `bios/`, `keys/`, `firmware/`, and `mods/`.
 pub fn configure_emulator_saves(
     workspace: &Path,
     console_id: &str,
@@ -765,6 +1277,8 @@ pub fn configure_emulator_saves(
 
     let games_str = games_dir.to_string_lossy().to_string();
     let saves_str = saves_dir.to_string_lossy().to_string();
+    let games_fwd = games_str.replace('\\', "/");
+    let saves_fwd = saves_str.replace('\\', "/");
 
     match console_id {
         "snes" => {
@@ -785,12 +1299,12 @@ pub fn configure_emulator_saves(
             fs::write(&conf_path, updated)
                 .map_err(|e| format!("Erro ao configurar snes9x.conf: {}", e))?;
 
-            ensure_directory_junction(&emu_dir.join("Saves"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("Saves"), &saves_dir)?;
         }
         "ps1" => {
             ensure_marker_file(&emu_dir.join("portable.txt"), "")?;
             let bios_target = console_bios_dir(workspace, "ps1");
-            ensure_directory_junction(&emu_dir.join("bios"), &bios_target)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("bios"), &bios_target)?;
             ensure_readme_if_empty(
                 &bios_target,
                 "Coloque aqui seus arquivos de BIOS do PlayStation 1 (ex.: scph1001.bin, scph5501.bin).\r\nO DuckStation já está configurado para ler esta pasta automaticamente.\r\n",
@@ -798,8 +1312,8 @@ pub fn configure_emulator_saves(
 
             let memcards_target = saves_dir.join("memcards");
             let states_target = saves_dir.join("savestates");
-            ensure_directory_junction(&emu_dir.join("memcards"), &memcards_target)?;
-            ensure_directory_junction(&emu_dir.join("savestates"), &states_target)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("memcards"), &memcards_target)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("savestates"), &states_target)?;
 
             let ini_path = emu_dir.join("settings.ini");
             let mut conf = Ini::load_from_file(&ini_path).unwrap_or_else(|_| Ini::new());
@@ -816,7 +1330,7 @@ pub fn configure_emulator_saves(
             ensure_marker_file(&emu_dir.join("portable.ini"), "")?;
             ensure_marker_file(&emu_dir.join("portable.txt"), "")?;
             let bios_target = console_bios_dir(workspace, "ps2");
-            ensure_directory_junction(&emu_dir.join("bios"), &bios_target)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("bios"), &bios_target)?;
             ensure_readme_if_empty(
                 &bios_target,
                 "Coloque aqui seus arquivos de BIOS do PlayStation 2 (ex.: scph39001.bin).\r\nO PCSX2 já está configurado para ler esta pasta automaticamente.\r\n",
@@ -825,8 +1339,8 @@ pub fn configure_emulator_saves(
 
             let memcards_target = saves_dir.join("memcards");
             let states_target = saves_dir.join("sstates");
-            ensure_directory_junction(&emu_dir.join("memcards"), &memcards_target)?;
-            ensure_directory_junction(&emu_dir.join("sstates"), &states_target)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("memcards"), &memcards_target)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("sstates"), &states_target)?;
 
             let ini_path = emu_dir.join("inis").join("PCSX2.ini");
             let mut conf = Ini::load_from_file(&ini_path).unwrap_or_else(|_| Ini::new());
@@ -846,19 +1360,37 @@ pub fn configure_emulator_saves(
             fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
 
             let gc_target = saves_dir.join("GC");
+            let wii_target = saves_dir.join("Wii");
             let states_target = saves_dir.join("StateSaves");
-            ensure_directory_junction(&user_dir.join("GC"), &gc_target)?;
-            ensure_directory_junction(&user_dir.join("StateSaves"), &states_target)?;
+            ensure_linked_or_synced_dir(&user_dir.join("GC"), &gc_target)?;
+            ensure_linked_or_synced_dir(&user_dir.join("Wii"), &wii_target)?;
+            ensure_linked_or_synced_dir(&user_dir.join("StateSaves"), &states_target)?;
 
             let mods_target = console_mods_dir(workspace, "gamecube");
             ensure_readme_if_empty(&mods_target, mods_readme_for_console("gamecube"));
-            ensure_directory_junction(&user_dir.join("Load"), &mods_target)?;
+            ensure_linked_or_synced_dir(&user_dir.join("Load"), &mods_target)?;
 
             let ini_path = config_dir.join("Dolphin.ini");
             let mut conf = Ini::load_from_file(&ini_path).unwrap_or_else(|_| Ini::new());
             conf.with_section(Some("General"))
                 .set("ISOPath0", &games_str)
                 .set("ISOPaths", "1");
+            conf.with_section(Some("Core"))
+                .set(
+                    "MemcardAPath",
+                    gc_target
+                        .join("MemoryCardA.USA.raw")
+                        .to_string_lossy()
+                        .as_ref(),
+                )
+                .set(
+                    "MemcardBPath",
+                    gc_target
+                        .join("MemoryCardB.USA.raw")
+                        .to_string_lossy()
+                        .as_ref(),
+                )
+                .set("GCIPathOverride", gc_target.to_string_lossy().as_ref());
             conf.write_to_file(&ini_path)
                 .map_err(|e| format!("Erro ao configurar Dolphin.ini: {}", e))?;
         }
@@ -883,11 +1415,11 @@ pub fn configure_emulator_saves(
 
             let user_save_target = saves_dir.join("user_save");
             let user_meta_target = saves_dir.join("user_saveMeta");
-            ensure_directory_junction(
+            ensure_linked_or_synced_dir(
                 &portable_dir.join("bis").join("user").join("save"),
                 &user_save_target,
             )?;
-            ensure_directory_junction(
+            ensure_linked_or_synced_dir(
                 &portable_dir.join("bis").join("user").join("saveMeta"),
                 &user_meta_target,
             )?;
@@ -911,7 +1443,7 @@ pub fn configure_emulator_saves(
                 if let Some(arr) = dirs.as_array_mut() {
                     let already = arr.iter().any(|v| v.as_str() == Some(&games_str));
                     if !already {
-                        arr.push(serde_json::Value::String(games_str));
+                        arr.push(serde_json::Value::String(games_str.clone()));
                     }
                 }
 
@@ -926,6 +1458,25 @@ pub fn configure_emulator_saves(
                         arr.push(serde_json::Value::String(mods_str));
                     }
                 }
+
+                // Optimize Ryujinx for ZeroLauncher & cloud drives (G:\):
+                // - Hide the debug console window so it doesn't cover the game or confuse window embedding
+                // - Disable FS integrity checks (massive speedup when reading multi-GB NSP/XCI over Google Drive)
+                // - Disable exit confirmation modal so ZeroLauncher can close cleanly
+                // - Ensure Switch VSync is enabled (prevents boot/loading stalls in titles like Animal Crossing)
+                obj.insert("show_console".to_string(), serde_json::Value::Bool(false));
+                obj.insert(
+                    "enable_fs_integrity_checks".to_string(),
+                    serde_json::Value::Bool(false),
+                );
+                obj.insert(
+                    "show_confirm_exit".to_string(),
+                    serde_json::Value::Bool(false),
+                );
+                if obj.get("enable_vsync").and_then(|v| v.as_bool()) == Some(false) {
+                    obj.insert("enable_vsync".to_string(), serde_json::Value::Bool(true));
+                    obj.insert("vsync_mode".to_string(), serde_json::json!(1));
+                }
             }
 
             if let Ok(serialized) = serde_json::to_string_pretty(&json_val) {
@@ -934,36 +1485,117 @@ pub fn configure_emulator_saves(
         }
         "psp" => {
             let memstick = emu_dir.join("memstick").join("PSP");
-            ensure_directory_junction(&memstick.join("SAVEDATA"), &saves_dir.join("SAVEDATA"))?;
-            ensure_directory_junction(
+            let system_dir = memstick.join("SYSTEM");
+            fs::create_dir_all(&system_dir).map_err(|e| e.to_string())?;
+            ensure_linked_or_synced_dir(&memstick.join("SAVEDATA"), &saves_dir.join("SAVEDATA"))?;
+            ensure_linked_or_synced_dir(
                 &memstick.join("PPSSPP_STATE"),
                 &saves_dir.join("PPSSPP_STATE"),
             )?;
             let mods_target = console_mods_dir(workspace, "psp");
             ensure_readme_if_empty(&mods_target, mods_readme_for_console("psp"));
-            ensure_directory_junction(&memstick.join("TEXTURES"), &mods_target)?;
+            ensure_linked_or_synced_dir(&memstick.join("TEXTURES"), &mods_target)?;
+
+            let ini_path = system_dir.join("ppsspp.ini");
+            let existing = fs::read_to_string(&ini_path).unwrap_or_default();
+            let updated = crate::controls::upsert_ini_entries(
+                &existing,
+                "General",
+                &[("CurrentDirectory", games_fwd.clone())],
+            );
+            fs::write(&ini_path, updated)
+                .map_err(|e| format!("Erro ao configurar ppsspp.ini: {}", e))?;
         }
         "gba" => {
             ensure_marker_file(&emu_dir.join("portable.ini"), "")?;
-            ensure_directory_junction(&emu_dir.join("saves"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("saves"), &saves_dir)?;
+
+            // Force mGBA Qt to store battery saves (.sav), savestates (.ss0-.ss9), and cheats
+            // inside `<workspace>/gba/saves/` instead of next to the ROM in `gba/games/`.
+            let ini_path = emu_dir.join("config.ini");
+            let mut conf = Ini::load_from_file(&ini_path).unwrap_or_else(|_| Ini::new());
+            conf.with_section(Some("ports.qt"))
+                .set("savegameSameDir", "0")
+                .set("savegamePath", &saves_fwd)
+                .set("savestateSameDir", "0")
+                .set("savestatePath", &saves_fwd)
+                .set("cheatsSameDir", "0")
+                .set("cheatsPath", &saves_fwd)
+                .set("lastDirectory", &games_fwd);
+            conf.write_to_file(&ini_path)
+                .map_err(|e| format!("Erro ao configurar mGBA config.ini: {}", e))?;
+
+            migrate_stray_saves_from_games(&games_dir, &saves_dir, &[".sav", ".srm"], Some(b".ss"));
         }
         "nes" => {
-            ensure_marker_file(&emu_dir.join("portable.txt"), "")?;
-            ensure_directory_junction(&emu_dir.join("Saves"), &saves_dir)?;
-            ensure_directory_junction(&emu_dir.join("SaveStates"), &saves_dir.join("SaveStates"))?;
+            // Mesen 2 enables portable mode when `settings.json` exists next to `Mesen.exe`
+            // (it does NOT use portable.txt). Configure native folder overrides directly.
+            let states_dir = saves_dir.join("SaveStates");
+            fs::create_dir_all(&states_dir).map_err(|e| e.to_string())?;
+            ensure_linked_or_synced_dir(&emu_dir.join("Saves"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("SaveStates"), &states_dir)?;
+
+            let settings_path = emu_dir.join("settings.json");
+            let mut json_val: serde_json::Value = if settings_path.exists() {
+                fs::read_to_string(&settings_path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_else(|| serde_json::json!({}))
+            } else {
+                serde_json::json!({})
+            };
+            if let Some(root) = json_val.as_object_mut() {
+                let prefs = root
+                    .entry("Preferences")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(p) = prefs.as_object_mut() {
+                    p.insert(
+                        "OverrideSaveDataFolder".to_string(),
+                        serde_json::Value::Bool(true),
+                    );
+                    p.insert(
+                        "SaveDataFolder".to_string(),
+                        serde_json::Value::String(saves_str.clone()),
+                    );
+                    p.insert(
+                        "OverrideSaveStateFolder".to_string(),
+                        serde_json::Value::Bool(true),
+                    );
+                    p.insert(
+                        "SaveStateFolder".to_string(),
+                        serde_json::Value::String(states_dir.to_string_lossy().to_string()),
+                    );
+                    p.insert(
+                        "OverrideGameFolder".to_string(),
+                        serde_json::Value::Bool(true),
+                    );
+                    p.insert(
+                        "GameFolder".to_string(),
+                        serde_json::Value::String(games_str.clone()),
+                    );
+                }
+            }
+            if let Ok(serialized) = serde_json::to_string_pretty(&json_val) {
+                fs::write(&settings_path, serialized)
+                    .map_err(|e| format!("Erro ao configurar Mesen settings.json: {}", e))?;
+            }
         }
         "wiiu" => {
-            fs::create_dir_all(emu_dir.join("portable")).map_err(|e| e.to_string())?;
-            ensure_directory_junction(
-                &emu_dir.join("portable").join("mlc01").join("usr").join("save"),
-                &saves_dir,
+            let portable_dir = emu_dir.join("portable");
+            fs::create_dir_all(&portable_dir).map_err(|e| e.to_string())?;
+            ensure_linked_or_synced_dir(
+                &portable_dir.join("mlc01").join("usr").join("save"),
+                &saves_dir.join("usr_save"),
             )?;
             let mods_target = console_mods_dir(workspace, "wiiu");
             ensure_readme_if_empty(&mods_target, mods_readme_for_console("wiiu"));
-            ensure_directory_junction(
-                &emu_dir.join("portable").join("graphicPacks"),
-                &mods_target,
-            )?;
+            ensure_linked_or_synced_dir(&portable_dir.join("graphicPacks"), &mods_target)?;
+
+            let xml_path = portable_dir.join("settings.xml");
+            let existing = fs::read_to_string(&xml_path).unwrap_or_default();
+            let updated = upsert_cemu_settings_xml_game_path(&existing, &games_str);
+            fs::write(&xml_path, updated)
+                .map_err(|e| format!("Erro ao configurar Cemu settings.xml: {}", e))?;
         }
         "ps3" => {
             let fw_dir = console_firmware_dir(workspace, "ps3");
@@ -971,75 +1603,400 @@ pub fn configure_emulator_saves(
                 &fw_dir,
                 "Coloque aqui o firmware oficial do PlayStation 3 (PS3UPDAT.PUP).\r\nPara instalar: clique em 'Abrir Emulador' -> File -> Install Firmware.\r\n",
             );
-            ensure_directory_junction(
-                &emu_dir.join("dev_hdd0").join("home").join("00000001").join("savedata"),
-                &saves_dir,
+            ensure_linked_or_synced_dir(
+                &emu_dir
+                    .join("dev_hdd0")
+                    .join("home")
+                    .join("00000001")
+                    .join("savedata"),
+                &saves_dir.join("savedata"),
             )?;
         }
         "nds" => {
             let bios_target = console_bios_dir(workspace, "nds");
             ensure_readme_if_empty(
                 &bios_target,
-                "Coloque aqui opcionalmente os arquivos de BIOS/firmware do Nintendo DS (bios7.bin, bios9.bin, firmware.bin).\r\n",
+                "Coloque aqui opcionalmente os arquivos de BIOS/firmware do Nintendo DS (bios7.bin, bios9.bin, firmware.bin).\r\nO melonDS detecta automaticamente os arquivos desta pasta.\r\n",
             );
-            ensure_directory_junction(&emu_dir.join("saves"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("saves"), &saves_dir)?;
+
+            // Force melonDS to write .sav and .ml0-.ml9 savestates into nds/saves/ instead of nds/games/
+            let toml_path = emu_dir.join("melonDS.toml");
+            let existing = fs::read_to_string(&toml_path).unwrap_or_default();
+            let mut updated = upsert_toml_entries(
+                &existing,
+                None,
+                &[
+                    ("SaveFilePath", toml_quote(&saves_fwd)),
+                    ("SavestatePath", toml_quote(&saves_fwd)),
+                    ("LastROMFolder", toml_quote(&games_fwd)),
+                ],
+            );
+            let mut ds_bios_entries: Vec<(&str, String)> = Vec::new();
+            if let Some(p) = find_first_file_matching(&bios_target, |n| n.contains("bios7") && n.ends_with(".bin")) {
+                ds_bios_entries.push(("BIOS7Path", toml_quote(&p.to_string_lossy())));
+            }
+            if let Some(p) = find_first_file_matching(&bios_target, |n| n.contains("bios9") && n.ends_with(".bin")) {
+                ds_bios_entries.push(("BIOS9Path", toml_quote(&p.to_string_lossy())));
+            }
+            if let Some(p) = find_first_file_matching(&bios_target, |n| n.contains("firmware") && n.ends_with(".bin")) {
+                ds_bios_entries.push(("FirmwarePath", toml_quote(&p.to_string_lossy())));
+            }
+            if !ds_bios_entries.is_empty() {
+                updated = upsert_toml_entries(&updated, Some("DS"), &ds_bios_entries);
+            }
+            fs::write(&toml_path, updated)
+                .map_err(|e| format!("Erro ao configurar melonDS.toml: {}", e))?;
+
+            migrate_stray_saves_from_games(&games_dir, &saves_dir, &[".sav", ".srm"], Some(b".ml"));
         }
         "3ds" => {
-            fs::create_dir_all(emu_dir.join("user")).map_err(|e| e.to_string())?;
-            ensure_directory_junction(&emu_dir.join("user").join("sdmc"), &saves_dir.join("sdmc"))?;
+            let user_dir = emu_dir.join("user");
+            let cfg_dir = user_dir.join("config");
+            fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
+            ensure_linked_or_synced_dir(&user_dir.join("sdmc"), &saves_dir.join("sdmc"))?;
             let mods_target = console_mods_dir(workspace, "3ds");
             ensure_readme_if_empty(&mods_target, mods_readme_for_console("3ds"));
-            ensure_directory_junction(
-                &emu_dir.join("user").join("load").join("mods"),
-                &mods_target,
-            )?;
+            ensure_linked_or_synced_dir(&user_dir.join("load").join("mods"), &mods_target)?;
+
+            let qt_ini = cfg_dir.join("qt-config.ini");
+            let existing = fs::read_to_string(&qt_ini).unwrap_or_default();
+            let updated = crate::controls::upsert_ini_entries(
+                &existing,
+                "UI",
+                &[
+                    ("Paths\\gamedirs\\size", "1".to_string()),
+                    ("Paths\\gamedirs\\1\\path", games_fwd.clone()),
+                    ("Paths\\gamedirs\\1\\deep_scan", "true".to_string()),
+                ],
+            );
+            fs::write(&qt_ini, updated)
+                .map_err(|e| format!("Erro ao configurar Azahar qt-config.ini: {}", e))?;
+        }
+        "dreamcast" => {
+            ensure_linked_or_synced_dir(&emu_dir.join("data"), &saves_dir.join("data"))?;
+            let cfg_path = emu_dir.join("emu.cfg");
+            let existing = fs::read_to_string(&cfg_path).unwrap_or_default();
+            let updated = crate::controls::upsert_ini_entries(
+                &existing,
+                "config",
+                &[("Dreamcast.ContentPath", games_str.clone())],
+            );
+            fs::write(&cfg_path, updated)
+                .map_err(|e| format!("Erro ao configurar Flycast emu.cfg: {}", e))?;
+        }
+        "n64" => {
+            let states_dir = saves_dir.join("states");
+            let cfg_dir = emu_dir.join("Config");
+            fs::create_dir_all(&states_dir).map_err(|e| e.to_string())?;
+            fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
+
+            ensure_linked_or_synced_dir(&emu_dir.join("Save").join("Game"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("Save").join("State"), &states_dir)?;
+
+            let states_fwd = states_dir.to_string_lossy().replace('\\', "/");
+            let cfg_path = cfg_dir.join("mupen64plus.cfg");
+            let existing = fs::read_to_string(&cfg_path).unwrap_or_default();
+            let updated = crate::controls::upsert_ini_entries(
+                &existing,
+                "Core",
+                &[
+                    ("SaveSRAMPath", format!("\"{}\"", saves_fwd)),
+                    ("SaveStatePath", format!("\"{}\"", states_fwd)),
+                ],
+            );
+            let updated = crate::controls::upsert_ini_entries(
+                &updated,
+                "Rosalie's Mupen GUI",
+                &[("RomBrowserDirectory", format!("\"{}\"", games_fwd))],
+            );
+            fs::write(&cfg_path, updated)
+                .map_err(|e| format!("Erro ao configurar RMG mupen64plus.cfg: {}", e))?;
+        }
+        "megadrive" => {
+            ensure_linked_or_synced_dir(&emu_dir.join("saves"), &saves_dir)?;
+            let bml_path = emu_dir.join("settings.bml");
+            let existing = fs::read_to_string(&bml_path).unwrap_or_default();
+            let updated = upsert_ares_bml_paths(&existing, &saves_fwd, &games_fwd);
+            fs::write(&bml_path, updated)
+                .map_err(|e| format!("Erro ao configurar Ares settings.bml: {}", e))?;
+
+            migrate_stray_saves_from_games(
+                &games_dir,
+                &saves_dir,
+                &[".srm", ".sav", ".ram", ".brm"],
+                None,
+            );
         }
         "switch_eden" => {
             let user_dir = emu_dir.join("user");
+            let cfg_dir = user_dir.join("config");
             fs::create_dir_all(user_dir.join("keys")).map_err(|e| e.to_string())?;
+            fs::create_dir_all(&cfg_dir).map_err(|e| e.to_string())?;
+
             let keys_dir = console_keys_dir(workspace, "switch_eden");
             let fw_dir = console_firmware_dir(workspace, "switch_eden");
             let mods_target = console_mods_dir(workspace, "switch_eden");
             ensure_readme_if_empty(
                 &keys_dir,
-                "Coloque aqui seus arquivos prod.keys (e title.keys, se possuir) para o Eden.\r\n",
+                "Coloque aqui seus arquivos prod.keys (e title.keys, se possuir) para o Eden.\r\nO ZeroLauncher sincroniza automaticamente para o Eden antes de abrir qualquer jogo.\r\n",
             );
             ensure_readme_if_empty(
                 &fw_dir,
                 "Coloque aqui o arquivo .zip do firmware do Nintendo Switch para instalar no Eden.\r\n",
             );
             ensure_readme_if_empty(&mods_target, mods_readme_for_console("switch_eden"));
-            let _ = inspect_console_system_files(workspace, "switch_eden", true);
-            ensure_directory_junction(
+            sync_eden_keys(workspace);
+
+            ensure_linked_or_synced_dir(
                 &user_dir.join("nand").join("user").join("save"),
-                &saves_dir,
+                &saves_dir.join("user_save"),
             )?;
-            ensure_directory_junction(&user_dir.join("load"), &mods_target)?;
+            ensure_linked_or_synced_dir(&user_dir.join("load"), &mods_target)?;
+
+            let qt_ini = cfg_dir.join("qt-config.ini");
+            let existing = fs::read_to_string(&qt_ini).unwrap_or_default();
+            let updated = crate::controls::upsert_ini_entries(
+                &existing,
+                "UI",
+                &[
+                    ("Paths\\gamedirs\\size", "1".to_string()),
+                    ("Paths\\gamedirs\\1\\path", games_fwd.clone()),
+                    ("Paths\\gamedirs\\1\\deep_scan", "true".to_string()),
+                ],
+            );
+            fs::write(&qt_ini, updated)
+                .map_err(|e| format!("Erro ao configurar Eden qt-config.ini: {}", e))?;
+        }
+        "xbox360" => {
+            ensure_marker_file(&emu_dir.join("portable.txt"), "")?;
+            ensure_linked_or_synced_dir(&emu_dir.join("content"), &saves_dir)?;
+
+            let toml_path = emu_dir.join("xenia-canary.config.toml");
+            let existing = fs::read_to_string(&toml_path).unwrap_or_default();
+            let updated = upsert_toml_entries(
+                &existing,
+                Some("Storage"),
+                &[("content_root", toml_quote(&saves_fwd))],
+            );
+            fs::write(&toml_path, updated)
+                .map_err(|e| format!("Erro ao configurar xenia-canary.config.toml: {}", e))?;
         }
         "xbox" => {
             let bios_target = console_bios_dir(workspace, "xbox");
             ensure_readme_if_empty(
                 &bios_target,
-                "Coloque aqui os arquivos de BIOS do Xbox Clássico (mcpx_1.0.bin, BIOS Complex e imagem de HDD).\r\n",
+                "Coloque aqui os arquivos de BIOS do Xbox Clássico (mcpx_1.0.bin, BIOS Complex .bin e imagem de HDD .qcow2).\r\nO ZeroLauncher configura automaticamente o xemu.toml apontando para esta pasta.\r\n",
             );
-            ensure_marker_file(&emu_dir.join("portable.txt"), "")?;
-            ensure_directory_junction(&emu_dir.join("saves"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("saves"), &saves_dir)?;
+
+            // Creating `xemu.toml` alongside `xemu.exe` activates xemu's native portable mode.
+            let toml_path = emu_dir.join("xemu.toml");
+            let existing = fs::read_to_string(&toml_path).unwrap_or_default();
+            let eeprom_path = saves_dir.join("eeprom.bin");
+            let mut sys_entries: Vec<(&str, String)> = vec![(
+                "eeprom_path",
+                toml_quote(&eeprom_path.to_string_lossy()),
+            )];
+            if let Some(p) = find_first_file_matching(&bios_target, |n| {
+                n.contains("mcpx") && n.ends_with(".bin")
+            }) {
+                sys_entries.push(("bootrom_path", toml_quote(&p.to_string_lossy())));
+            }
+            if let Some(p) = find_first_file_matching(&bios_target, |n| {
+                !n.contains("mcpx") && n.ends_with(".bin")
+            }) {
+                sys_entries.push(("flashrom_path", toml_quote(&p.to_string_lossy())));
+            }
+            if let Some(p) = find_first_file_matching(&bios_target, |n| {
+                n.ends_with(".qcow2") || n.ends_with(".img")
+            }) {
+                sys_entries.push(("hdd_path", toml_quote(&p.to_string_lossy())));
+            }
+            let updated = upsert_toml_entries(&existing, Some("sys.files"), &sys_entries);
+            fs::write(&toml_path, updated)
+                .map_err(|e| format!("Erro ao configurar xemu.toml: {}", e))?;
         }
         "psvita" => {
             let fw_dir = console_firmware_dir(workspace, "psvita");
             ensure_readme_if_empty(
                 &fw_dir,
-                "Coloque aqui os arquivos de firmware oficial do PS Vita (PSVUPDAT.PUP / PSP2UPDAT.PUP).\r\n",
+                "Coloque aqui os arquivos de firmware oficial do PS Vita (PSVUPDAT.PUP / PSP2UPDAT.PUP).\r\nPara instalar: clique em 'Abrir Emulador' -> File -> Install Firmware.\r\n",
             );
-            ensure_directory_junction(&emu_dir.join("saves"), &saves_dir)?;
+            let data_dir = emu_dir.join("data");
+            fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+            let pref_fwd = format!("{}/", data_dir.to_string_lossy().replace('\\', "/").trim_end_matches('/'));
+            let yml_path = emu_dir.join("config.yml");
+            let existing = fs::read_to_string(&yml_path).unwrap_or_default();
+            let updated = upsert_yaml_key(&existing, "pref-path", &pref_fwd);
+            fs::write(&yml_path, updated)
+                .map_err(|e| format!("Erro ao configurar Vita3K config.yml: {}", e))?;
+
+            ensure_linked_or_synced_dir(
+                &data_dir
+                    .join("ux0")
+                    .join("user")
+                    .join("00")
+                    .join("savedata"),
+                &saves_dir.join("savedata"),
+            )?;
+        }
+        "ps4" => {
+            let user_dir = emu_dir.join("user");
+            fs::create_dir_all(&user_dir).map_err(|e| e.to_string())?;
+            ensure_linked_or_synced_dir(&user_dir.join("savedata"), &saves_dir)?;
+
+            let toml_path = user_dir.join("config.toml");
+            let existing = fs::read_to_string(&toml_path).unwrap_or_default();
+            let updated = upsert_toml_entries(
+                &existing,
+                Some("General"),
+                &[
+                    ("saveDataPath", toml_quote(&saves_fwd)),
+                    ("gameInstallDirectory", toml_quote(&games_fwd)),
+                ],
+            );
+            fs::write(&toml_path, updated)
+                .map_err(|e| format!("Erro ao configurar shadPS4 config.toml: {}", e))?;
         }
         _ => {
             ensure_marker_file(&emu_dir.join("portable.txt"), "")?;
-            ensure_directory_junction(&emu_dir.join("saves"), &saves_dir)?;
+            ensure_linked_or_synced_dir(&emu_dir.join("saves"), &saves_dir)?;
         }
     }
 
     Ok(())
+}
+
+/// Runs right after a game saves or exits to mirror any updated save files from the
+/// emulator's internal directory back into `<workspace>/<console>/saves/` (crucial on
+/// Google Drive `G:\` or exFAT drives where NTFS junctions are unavailable) and sweep
+/// any stray save files out of `<workspace>/<console>/games/`.
+pub fn sync_emulator_saves_after_session(workspace: &Path, console_id: &str) {
+    let emu_dir = emulators_dir(workspace).join(console_id);
+    if !emu_dir.is_dir() {
+        return;
+    }
+    let games_dir = console_games_dir(workspace, console_id);
+    let saves_dir = console_saves_dir(workspace, console_id);
+
+    match console_id {
+        "switch" => {
+            let portable = emu_dir.join("portable");
+            sync_dir_bidirectional(
+                &portable.join("bis").join("user").join("save"),
+                &saves_dir.join("user_save"),
+            );
+            sync_dir_bidirectional(
+                &portable.join("bis").join("user").join("saveMeta"),
+                &saves_dir.join("user_saveMeta"),
+            );
+        }
+        "switch_eden" => {
+            sync_dir_bidirectional(
+                &emu_dir.join("user").join("nand").join("user").join("save"),
+                &saves_dir.join("user_save"),
+            );
+        }
+        "gamecube" => {
+            let user_dir = emu_dir.join("User");
+            sync_dir_bidirectional(&user_dir.join("GC"), &saves_dir.join("GC"));
+            sync_dir_bidirectional(&user_dir.join("Wii"), &saves_dir.join("Wii"));
+            sync_dir_bidirectional(&user_dir.join("StateSaves"), &saves_dir.join("StateSaves"));
+        }
+        "psp" => {
+            let memstick = emu_dir.join("memstick").join("PSP");
+            sync_dir_bidirectional(&memstick.join("SAVEDATA"), &saves_dir.join("SAVEDATA"));
+            sync_dir_bidirectional(
+                &memstick.join("PPSSPP_STATE"),
+                &saves_dir.join("PPSSPP_STATE"),
+            );
+        }
+        "ps1" => {
+            sync_dir_bidirectional(&emu_dir.join("memcards"), &saves_dir.join("memcards"));
+            sync_dir_bidirectional(&emu_dir.join("savestates"), &saves_dir.join("savestates"));
+        }
+        "ps2" => {
+            sync_dir_bidirectional(&emu_dir.join("memcards"), &saves_dir.join("memcards"));
+            sync_dir_bidirectional(&emu_dir.join("sstates"), &saves_dir.join("sstates"));
+        }
+        "snes" => {
+            sync_dir_bidirectional(&emu_dir.join("Saves"), &saves_dir);
+        }
+        "gba" => {
+            sync_dir_bidirectional(&emu_dir.join("saves"), &saves_dir);
+            migrate_stray_saves_from_games(&games_dir, &saves_dir, &[".sav", ".srm"], Some(b".ss"));
+        }
+        "nes" => {
+            sync_dir_bidirectional(&emu_dir.join("Saves"), &saves_dir);
+            sync_dir_bidirectional(&emu_dir.join("SaveStates"), &saves_dir.join("SaveStates"));
+        }
+        "wiiu" => {
+            sync_dir_bidirectional(
+                &emu_dir.join("portable").join("mlc01").join("usr").join("save"),
+                &saves_dir.join("usr_save"),
+            );
+        }
+        "ps3" => {
+            sync_dir_bidirectional(
+                &emu_dir
+                    .join("dev_hdd0")
+                    .join("home")
+                    .join("00000001")
+                    .join("savedata"),
+                &saves_dir.join("savedata"),
+            );
+        }
+        "nds" => {
+            sync_dir_bidirectional(&emu_dir.join("saves"), &saves_dir);
+            migrate_stray_saves_from_games(&games_dir, &saves_dir, &[".sav", ".srm"], Some(b".ml"));
+        }
+        "3ds" => {
+            sync_dir_bidirectional(&emu_dir.join("user").join("sdmc"), &saves_dir.join("sdmc"));
+        }
+        "dreamcast" => {
+            sync_dir_bidirectional(&emu_dir.join("data"), &saves_dir.join("data"));
+        }
+        "n64" => {
+            sync_dir_bidirectional(&emu_dir.join("Save").join("Game"), &saves_dir);
+            sync_dir_bidirectional(
+                &emu_dir.join("Save").join("State"),
+                &saves_dir.join("states"),
+            );
+        }
+        "megadrive" => {
+            sync_dir_bidirectional(&emu_dir.join("saves"), &saves_dir);
+            migrate_stray_saves_from_games(
+                &games_dir,
+                &saves_dir,
+                &[".srm", ".sav", ".ram", ".brm"],
+                None,
+            );
+        }
+        "xbox360" => {
+            sync_dir_bidirectional(&emu_dir.join("content"), &saves_dir);
+        }
+        "xbox" => {
+            sync_dir_bidirectional(&emu_dir.join("saves"), &saves_dir);
+        }
+        "psvita" => {
+            sync_dir_bidirectional(
+                &emu_dir
+                    .join("data")
+                    .join("ux0")
+                    .join("user")
+                    .join("00")
+                    .join("savedata"),
+                &saves_dir.join("savedata"),
+            );
+        }
+        "ps4" => {
+            sync_dir_bidirectional(&emu_dir.join("user").join("savedata"), &saves_dir);
+        }
+        _ => {
+            sync_dir_bidirectional(&emu_dir.join("saves"), &saves_dir);
+        }
+    }
 }
 
 
@@ -1777,6 +2734,167 @@ mod tests {
             .items
             .iter()
             .any(|i| i.kind == "mod" && i.name == "Traducao PT-BR"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_all_20_emulators_configure_paths_cleanly() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_test_20_emus_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let all_ids = [
+            "snes",
+            "ps1",
+            "ps2",
+            "gamecube",
+            "switch",
+            "psp",
+            "gba",
+            "nes",
+            "wiiu",
+            "ps3",
+            "nds",
+            "3ds",
+            "dreamcast",
+            "n64",
+            "megadrive",
+            "switch_eden",
+            "xbox360",
+            "xbox",
+            "psvita",
+            "ps4",
+        ];
+
+        // Seed stray saves in games/ for consoles that default to saving next to the ROM
+        for (cid, stray_name) in [
+            ("gba", "Pokemon.sav"),
+            ("nds", "MarioKartDS.sav"),
+            ("megadrive", "Sonic3.srm"),
+        ] {
+            let gdir = console_games_dir(&tmp, cid);
+            fs::create_dir_all(&gdir).unwrap();
+            fs::write(gdir.join(stray_name), b"save-bytes").unwrap();
+        }
+
+        // Seed BIOS files for nds and xbox to verify auto-detection
+        let nds_bios = console_bios_dir(&tmp, "nds");
+        fs::create_dir_all(&nds_bios).unwrap();
+        fs::write(nds_bios.join("bios7.bin"), b"b7").unwrap();
+        fs::write(nds_bios.join("bios9.bin"), b"b9").unwrap();
+        fs::write(nds_bios.join("firmware.bin"), b"fw").unwrap();
+
+        let xbox_bios = console_bios_dir(&tmp, "xbox");
+        fs::create_dir_all(&xbox_bios).unwrap();
+        fs::write(xbox_bios.join("mcpx_1.0.bin"), b"mcpx").unwrap();
+        fs::write(xbox_bios.join("Complex_4627.bin"), b"flash").unwrap();
+        fs::write(xbox_bios.join("xbox_hdd.qcow2"), b"hdd").unwrap();
+
+        for cid in all_ids {
+            let emu_dir = emulators_dir(&tmp).join(cid);
+            fs::create_dir_all(&emu_dir).unwrap();
+            configure_emulator_saves(&tmp, cid, &emu_dir)
+                .unwrap_or_else(|e| panic!("configure_emulator_saves failed for {}: {}", cid, e));
+            // Also verify post-session sync runs cleanly without error
+            sync_emulator_saves_after_session(&tmp, cid);
+        }
+
+        // Verify stray saves were migrated out of games/ into saves/
+        assert!(!console_games_dir(&tmp, "gba").join("Pokemon.sav").exists());
+        assert!(console_saves_dir(&tmp, "gba").join("Pokemon.sav").is_file());
+        assert!(!console_games_dir(&tmp, "nds").join("MarioKartDS.sav").exists());
+        assert!(console_saves_dir(&tmp, "nds").join("MarioKartDS.sav").is_file());
+        assert!(!console_games_dir(&tmp, "megadrive").join("Sonic3.srm").exists());
+        assert!(console_saves_dir(&tmp, "megadrive").join("Sonic3.srm").is_file());
+
+        // Verify key native config files were generated with the workspace paths
+        let mesen_cfg = fs::read_to_string(emulators_dir(&tmp).join("nes").join("settings.json")).unwrap();
+        assert!(mesen_cfg.contains("OverrideSaveDataFolder"));
+        assert!(mesen_cfg.contains("SaveDataFolder"));
+
+        let nds_cfg = fs::read_to_string(emulators_dir(&tmp).join("nds").join("melonDS.toml")).unwrap();
+        assert!(nds_cfg.contains("SaveFilePath"));
+        assert!(nds_cfg.contains("BIOS7Path"));
+        assert!(nds_cfg.contains("FirmwarePath"));
+
+        let ares_cfg = fs::read_to_string(emulators_dir(&tmp).join("megadrive").join("settings.bml")).unwrap();
+        assert!(ares_cfg.contains("Paths"));
+        assert!(ares_cfg.contains("Saves:"));
+        assert!(ares_cfg.contains("Games:"));
+
+        let rmg_cfg = fs::read_to_string(emulators_dir(&tmp).join("n64").join("Config").join("mupen64plus.cfg")).unwrap();
+        assert!(rmg_cfg.contains("SaveSRAMPath"));
+        assert!(rmg_cfg.contains("RomBrowserDirectory"));
+
+        let flycast_cfg = fs::read_to_string(emulators_dir(&tmp).join("dreamcast").join("emu.cfg")).unwrap();
+        assert!(flycast_cfg.contains("Dreamcast.ContentPath"));
+
+        let xenia_cfg = fs::read_to_string(emulators_dir(&tmp).join("xbox360").join("xenia-canary.config.toml")).unwrap();
+        assert!(xenia_cfg.contains("content_root"));
+
+        let xemu_cfg = fs::read_to_string(emulators_dir(&tmp).join("xbox").join("xemu.toml")).unwrap();
+        assert!(xemu_cfg.contains("eeprom_path"));
+        assert!(xemu_cfg.contains("bootrom_path"));
+        assert!(xemu_cfg.contains("flashrom_path"));
+        assert!(xemu_cfg.contains("hdd_path"));
+
+        let vita_cfg = fs::read_to_string(emulators_dir(&tmp).join("psvita").join("config.yml")).unwrap();
+        assert!(vita_cfg.contains("pref-path:"));
+
+        let ps4_cfg = fs::read_to_string(emulators_dir(&tmp).join("ps4").join("user").join("config.toml")).unwrap();
+        assert!(ps4_cfg.contains("saveDataPath"));
+        assert!(ps4_cfg.contains("gameInstallDirectory"));
+
+        let cemu_cfg = fs::read_to_string(emulators_dir(&tmp).join("wiiu").join("portable").join("settings.xml")).unwrap();
+        assert!(cemu_cfg.contains("<GamePaths>"));
+        assert!(cemu_cfg.contains("<Entry>"));
+
+        let psp_cfg = fs::read_to_string(
+            emulators_dir(&tmp)
+                .join("psp")
+                .join("memstick")
+                .join("PSP")
+                .join("SYSTEM")
+                .join("ppsspp.ini"),
+        )
+        .unwrap();
+        assert!(psp_cfg.contains("CurrentDirectory"));
+
+        let gc_cfg = fs::read_to_string(
+            emulators_dir(&tmp)
+                .join("gamecube")
+                .join("User")
+                .join("Config")
+                .join("Dolphin.ini"),
+        )
+        .unwrap();
+        assert!(gc_cfg.contains("MemcardAPath"));
+        assert!(gc_cfg.contains("GCIPathOverride"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_bidirectional_sync_preserves_newer_files() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_test_bidir_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let dir_a = tmp.join("a");
+        let dir_b = tmp.join("b");
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        fs::write(dir_a.join("slot1.sav"), b"from-a").unwrap();
+        fs::write(dir_b.join("slot2.sav"), b"from-b").unwrap();
+        fs::write(dir_a.join("LEIA-ME.txt"), b"ignore-me").unwrap();
+
+        sync_dir_bidirectional(&dir_a, &dir_b);
+
+        assert_eq!(fs::read(dir_b.join("slot1.sav")).unwrap(), b"from-a");
+        assert_eq!(fs::read(dir_a.join("slot2.sav")).unwrap(), b"from-b");
+        assert!(!dir_b.join("LEIA-ME.txt").exists());
 
         let _ = fs::remove_dir_all(&tmp);
     }

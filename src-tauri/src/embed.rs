@@ -1,9 +1,10 @@
 use crate::models::{ActiveGameSession, GameSaveInfo, GameSessionEvent};
 use crate::saves;
+use crate::workspace;
 use chrono::Utc;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -24,6 +25,24 @@ struct EmbeddedWindowRecord {
     fullscreen: bool,
     detached: bool,
     stop_requested: Arc<AtomicBool>,
+    started_instant: Instant,
+    recorded_seconds: Arc<AtomicU64>,
+}
+
+/// Flushes only the unrecorded elapsed seconds of a game session so multiple checkpoints
+/// (save, detach, exit) never double-count play time.
+fn flush_session_play_time(
+    workspace_path: &Path,
+    game_id: &str,
+    started_instant: Instant,
+    recorded_seconds: &AtomicU64,
+) {
+    let total_elapsed = started_instant.elapsed().as_secs();
+    let prev = recorded_seconds.swap(total_elapsed, Ordering::SeqCst);
+    let delta = total_elapsed.saturating_sub(prev);
+    if delta > 0 {
+        let _ = workspace::record_game_play_time(workspace_path, game_id, delta);
+    }
 }
 
 #[derive(Default)]
@@ -83,7 +102,7 @@ impl EmbedManager {
     pub fn save_active_game(&self) -> Result<GameSaveInfo, String> {
         #[cfg(windows)]
         {
-            let (emu_hwnd, workspace, console_id, game_id, game_title, rom_filename) = {
+            let (emu_hwnd, workspace, console_id, game_id, game_title, rom_filename, started_instant, recorded_seconds) = {
                 let guard = self
                     .active
                     .lock()
@@ -98,6 +117,8 @@ impl EmbedManager {
                     rec.session.game_id.clone(),
                     rec.session.game_title.clone(),
                     rec.rom_filename.clone(),
+                    rec.started_instant,
+                    Arc::clone(&rec.recorded_seconds),
                 )
             };
 
@@ -105,6 +126,9 @@ impl EmbedManager {
                 win32::trigger_save_state_hotkey(emu_hwnd, &console_id);
                 std::thread::sleep(Duration::from_millis(450));
             }
+
+            saves::sync_emulator_saves_after_session(&workspace, &console_id);
+            flush_session_play_time(&workspace, &game_id, started_instant, &recorded_seconds);
 
             let info = saves::snapshot_game_saves(
                 &workspace,
@@ -203,7 +227,17 @@ impl EmbedManager {
             }
             win32::wait_or_terminate_pid(rec.pid, Duration::from_millis(2200));
 
-            // 4. Snapshot final savestate + SRAM files into `<console>/saves/<rom_stem>/`
+            // 4. Mirror saves from emulator internal folder back to `<console>/saves/` (vital on Google Drive G:\)
+            saves::sync_emulator_saves_after_session(&rec.workspace, &rec.session.console_id);
+            flush_session_play_time(
+                &rec.workspace,
+                &rec.session.game_id,
+                rec.started_instant,
+                &rec.recorded_seconds,
+            );
+            let _ = app.emit("game-playtime-updated", &rec.session.game_id);
+
+            // 5. Snapshot final savestate + SRAM files into `<console>/saves/<rom_stem>/`
             let info = saves::snapshot_game_saves(
                 &rec.workspace,
                 &rec.session.console_id,
@@ -331,12 +365,27 @@ impl EmbedManager {
                 let _ = app.emit(
                     "game-session-event",
                     GameSessionEvent {
-                        game_id: rec.session.game_id,
+                        game_id: rec.session.game_id.clone(),
                         status: "detached".to_string(),
                         fullscreen: false,
                         message: Some("Jogo movido para janela externa.".to_string()),
                     },
                 );
+
+                // Keep tracking play time & post-session save sync until the detached emulator exits
+                let pid = rec.pid;
+                let ws_sync = rec.workspace.clone();
+                let cid_sync = rec.session.console_id.clone();
+                let gid_sync = rec.session.game_id.clone();
+                let started_inst = rec.started_instant;
+                let rec_secs = Arc::clone(&rec.recorded_seconds);
+                let app_clone = app.clone();
+                std::thread::spawn(move || {
+                    win32::wait_until_pid_exits(pid);
+                    saves::sync_emulator_saves_after_session(&ws_sync, &cid_sync);
+                    flush_session_play_time(&ws_sync, &gid_sync, started_inst, &rec_secs);
+                    let _ = app_clone.emit("game-playtime-updated", &gid_sync);
+                });
             }
             Ok(())
         }
@@ -374,8 +423,17 @@ impl EmbedManager {
                 }
 
                 let pid = rec.pid;
+                let ws_sync = rec.workspace.clone();
+                let cid_sync = rec.session.console_id.clone();
+                let gid_sync = rec.session.game_id.clone();
+                let started_inst = rec.started_instant;
+                let rec_secs = Arc::clone(&rec.recorded_seconds);
+                let app_clone = app.clone();
                 std::thread::spawn(move || {
                     win32::wait_or_terminate_pid(pid, Duration::from_millis(2500));
+                    saves::sync_emulator_saves_after_session(&ws_sync, &cid_sync);
+                    flush_session_play_time(&ws_sync, &gid_sync, started_inst, &rec_secs);
+                    let _ = app_clone.emit("game-playtime-updated", &gid_sync);
                 });
 
                 let _ = app.emit(
@@ -413,6 +471,13 @@ impl EmbedManager {
                     win32::request_close_window(rec.emu_hwnd);
                 }
                 win32::wait_or_terminate_pid(rec.pid, Duration::from_millis(1800));
+                saves::sync_emulator_saves_after_session(&rec.workspace, &rec.session.console_id);
+                flush_session_play_time(
+                    &rec.workspace,
+                    &rec.session.game_id,
+                    rec.started_instant,
+                    &rec.recorded_seconds,
+                );
             }
         }
     }
@@ -454,6 +519,11 @@ impl EmbedManager {
                 .0 as isize;
 
             let stop_flag = Arc::new(AtomicBool::new(false));
+            let started_instant = Instant::now();
+            let recorded_seconds = Arc::new(AtomicU64::new(0));
+            let ws_for_thread = workspace.clone();
+            let cid_for_thread = session.console_id.clone();
+            let rec_secs_for_thread = Arc::clone(&recorded_seconds);
             {
                 let mut guard = self
                     .active
@@ -474,6 +544,8 @@ impl EmbedManager {
                     fullscreen: false,
                     detached: false,
                     stop_requested: Arc::clone(&stop_flag),
+                    started_instant,
+                    recorded_seconds,
                 });
             }
 
@@ -491,8 +563,8 @@ impl EmbedManager {
             );
 
             std::thread::spawn(move || {
-                // Phase 1: Wait up to 12 seconds for the emulator to create its main visible window
-                let deadline = Instant::now() + Duration::from_secs(12);
+                // Phase 1: Wait up to 25 seconds for the emulator to create its main visible window
+                let deadline = Instant::now() + Duration::from_secs(25);
                 let mut found_hwnd: isize = 0;
 
                 while Instant::now() < deadline {
@@ -502,6 +574,14 @@ impl EmbedManager {
                     if let Ok(Some(_)) = child.try_wait() {
                         // Process exited before showing a window
                         let _ = active_arc.lock().map(|mut g| *g = None);
+                        saves::sync_emulator_saves_after_session(&ws_for_thread, &cid_for_thread);
+                        flush_session_play_time(
+                            &ws_for_thread,
+                            &game_id,
+                            started_instant,
+                            &rec_secs_for_thread,
+                        );
+                        let _ = app_handle.emit("game-playtime-updated", &game_id);
                         let _ = app_handle.emit(
                             "game-session-event",
                             GameSessionEvent {
@@ -536,6 +616,16 @@ impl EmbedManager {
                             )),
                         },
                     );
+                    // Still wait for external process exit to record play time & sync saves
+                    let _ = child.wait();
+                    saves::sync_emulator_saves_after_session(&ws_for_thread, &cid_for_thread);
+                    flush_session_play_time(
+                        &ws_for_thread,
+                        &game_id,
+                        started_instant,
+                        &rec_secs_for_thread,
+                    );
+                    let _ = app_handle.emit("game-playtime-updated", &game_id);
                     return;
                 }
 
@@ -594,12 +684,24 @@ impl EmbedManager {
                     let exited = matches!(child.try_wait(), Ok(Some(_)))
                         || !win32::is_window_valid(found_hwnd);
                     if exited {
-                        let was_fs = active_arc
+                        let popped = active_arc
                             .lock()
                             .ok()
-                            .and_then(|mut g| g.take())
-                            .map(|r| r.fullscreen)
-                            .unwrap_or(false);
+                            .and_then(|mut g| g.take());
+                        let was_fs = popped.as_ref().map(|r| r.fullscreen).unwrap_or(false);
+                        if let Some(rec) = popped {
+                            saves::sync_emulator_saves_after_session(
+                                &rec.workspace,
+                                &rec.session.console_id,
+                            );
+                            flush_session_play_time(
+                                &rec.workspace,
+                                &rec.session.game_id,
+                                rec.started_instant,
+                                &rec.recorded_seconds,
+                            );
+                            let _ = app_handle.emit("game-playtime-updated", &rec.session.game_id);
+                        }
                         if was_fs {
                             if let Some(win) = app_handle.get_webview_window("main") {
                                 let _ = win.set_fullscreen(false);
@@ -681,12 +783,13 @@ mod win32 {
         KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VK_F1, VK_F11, VK_F5, VK_F7, VK_LSHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, DrawMenuBar, EnumWindows, GetClientRect, GetForegroundWindow, GetMenu,
-        GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow,
-        IsWindowVisible, PostMessageW, SetForegroundWindow, SetMenu, SetWindowLongPtrW,
-        SetWindowPos, ShowWindow, GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE,
-        SW_SHOW, SW_SHOWNOACTIVATE, WM_CLOSE, WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME,
+        BringWindowToTop, DrawMenuBar, EnumWindows, GetClassNameW, GetClientRect,
+        GetForegroundWindow, GetMenu, GetWindow, GetWindowLongPtrW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
+        SetForegroundWindow, SetMenu, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        GWLP_HWNDPARENT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_TOP, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOW,
+        SW_SHOWNOACTIVATE, WM_CLOSE, WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME,
         WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
         WS_EX_TOOLWINDOW, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
         WS_THICKFRAME, WS_VISIBLE,
@@ -718,6 +821,19 @@ mod win32 {
         // Skip owned popups/tooltips/dialogs
         if GetWindow(hwnd, GW_OWNER) != 0 {
             return 1;
+        }
+
+        // Skip Windows console / terminal windows (e.g. "Ryujinx Console")
+        let mut class_buf = [0u16; 128];
+        let class_len = GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32);
+        if class_len > 0 {
+            let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
+            if class_name.eq_ignore_ascii_case("ConsoleWindowClass")
+                || class_name.eq_ignore_ascii_case("CASCADIA_HOSTING_WINDOW_CLASS")
+                || class_name.eq_ignore_ascii_case("PseudoConsoleWindow")
+            {
+                return 1;
+            }
         }
 
         let mut rect = RECT {
@@ -994,6 +1110,17 @@ mod win32 {
         }
     }
 
+    pub fn wait_until_pid_exits(pid: u32) {
+        unsafe {
+            let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if handle == 0 {
+                return;
+            }
+            let _ = WaitForSingleObject(handle, 0xFFFF_FFFF);
+            CloseHandle(handle);
+        }
+    }
+
     pub fn is_f11_pressed() -> bool {
         unsafe { (GetAsyncKeyState(VK_F11 as i32) as u16 & 0x8000) != 0 }
     }
@@ -1044,7 +1171,7 @@ mod win32 {
 
     pub fn trigger_save_state_hotkey(emu_hwnd: isize, console_id: &str) -> bool {
         match console_id {
-            "snes" | "gamecube" => {
+            "snes" | "gamecube" | "gba" => {
                 send_hotkey_to_window(emu_hwnd, VK_F1, true);
                 true
             }
@@ -1058,7 +1185,7 @@ mod win32 {
 
     pub fn trigger_load_state_hotkey(emu_hwnd: isize, console_id: &str) -> bool {
         match console_id {
-            "snes" | "gamecube" => {
+            "snes" | "gamecube" | "gba" => {
                 send_hotkey_to_window(emu_hwnd, VK_F1, false);
                 true
             }
