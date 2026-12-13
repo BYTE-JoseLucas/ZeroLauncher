@@ -12,6 +12,9 @@
     <a href="https://github.com/BYTE-JoseLucas/ZeroLauncher/releases/latest">
       <img src="https://img.shields.io/github/v/release/BYTE-JoseLucas/ZeroLauncher?style=for-the-badge&color=6d5dfc&label=Download" alt="Latest Release" />
     </a>
+    <a href="https://github.com/BYTE-JoseLucas/ZeroLauncher/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/BYTE-JoseLucas/ZeroLauncher/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" />
+    </a>
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-1a1d28?style=for-the-badge" alt="Windows x64" />
     <img src="https://img.shields.io/badge/Emuladores-20%20Integrados-1a1d28?style=for-the-badge" alt="20 Emulators" />
     <img src="https://img.shields.io/badge/Stack-Tauri%20v2%20%2B%20Rust%20%2B%20React-1a1d28?style=for-the-badge" alt="Tauri v2" />
@@ -33,8 +36,9 @@
 
 Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLucas/ZeroLauncher/releases/latest)**:
 
-- **Instalador Windows (`ZeroLauncher_0.2.0_x64-setup.exe`)** — instalação rápida com atalho no Menu Iniciar.
-- **Executável Portátil (`ZeroLauncher.exe`)** — basta baixar e executar sem instalação.
+- **Instalador Windows (`ZeroLauncher_0.2.1_x64-setup.exe`)** — instalação rápida (~3 MiB) com atalho no Menu Iniciar e bootstrapper WebView2.
+- **Executável Portátil (`ZeroLauncher.exe`)** — basta baixar e executar (~7,5 MiB) sem instalação; detecta automaticamente `zerolauncher-library.json` ao lado do executável.
+- **Verificação de integridade (`SHA256SUMS.txt`)** — checksums SHA-256 oficiais de todos os binários publicados.
 
 ---
 
@@ -46,10 +50,11 @@ Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLuc
 
 <br />
 
-- **Listagem Moderna em Tabela**: Miniaturas reais das capas, ordenação clicável por qualquer coluna (**Jogo**, **Plataforma**, **Emulador**, **Gênero**, **Jogado**, **Última Vez** e **Tamanho**), filtro **Somente Favoritos**, seletor de densidade **Confortável / Compacta**, personalização de colunas visíveis e atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`).
-- **Topo Limpo e Inteligente**: Exibe **Todos** e apenas os emuladores instalados na barra superior.
-- **Ficha Técnica & Menu de Ações (`•••`)**: Acesso em 1 clique à **Ficha Técnica** lateral (edição de metadados, **Capa Local**, **Auto Capa**, caminho da ROM e status de save portátil), às pastas dedicadas (**Games**, **Saves**, **Mods / DLCs**, **BIOS**, **Keys** e **Firmware**) e ao visualizador por jogo de **Mods, DLCs e Updates**.
-- **Capas e Gêneros Automáticos na Web**: Busca em cascata (**ScreenScraper.fr → RAWG.io → Libretro Boxart/Titles → Wikipedia API**, sem exigir API Key) trazendo capas, **Gênero em PT-BR**, ano, estúdio e sinopse.
+- **Listagem Moderna em Tabela**: Miniaturas reais das capas, ordenação clicável por qualquer coluna (**Jogo**, **Plataforma**, **Emulador**, **Gênero**, **Tempo Jogado**, **Jogado**, **Última Vez** e **Tamanho**), filtro **Somente Favoritos**, seletor de densidade **Confortável / Compacta**, personalização de colunas visíveis, busca com debounce, virtualização automática para bibliotecas grandes e atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`).
+- **Topo Limpo e Inteligente**: Exibe **Todos** e apenas os emuladores instalados na barra superior, além de suporte a idioma **Português (BR)** / **English (US)** em Configurações.
+- **Ficha Técnica & Menu de Ações (`•••`)**: Acesso em 1 clique à **Ficha Técnica** lateral (edição de metadados, **Capa Local**, **Auto Capa**, **Tempo Jogado**, caminho da ROM e status de save portátil), às pastas dedicadas (**Games**, **Saves**, **Mods / DLCs**, **BIOS**, **Keys** e **Firmware**) e ao visualizador por jogo de **Mods, DLCs e Updates**.
+- **Capas e Gêneros Automáticos na Web**: Busca paralela em cascata (**ScreenScraper.fr → RAWG.io → Libretro Boxart/Titles → Wikipedia API**, sem exigir API Key) trazendo capas, **Gênero em PT-BR**, ano, estúdio e sinopse.
+- **Streaming Remoto Integrado (Sunshine + Moonlight)**: Gerenciamento portátil de **Sunshine** em `.tools/sunshine/`, pareamento Moonlight por PIN, driver **ViGEmBus** e exportação automática da biblioteca/favoritos para jogar no celular, TV ou tablet.
 
 ---
 
@@ -109,9 +114,13 @@ Tudo fica concentrado na pasta da sua biblioteca (pronta para HD externo, pendri
 MinhaBiblioteca/
 ├── zerolauncher-library.json      # Manifesto da biblioteca e emuladores instalados
 ├── .emulators/                    # Binários isolados dos emuladores
+├── .tools/
+│   └── sunshine/                  # Servidor Sunshine portátil (streaming Moonlight)
 ├── .metadata/
 │   ├── library-cache.json         # Metadados, gêneros, favoritos e histórico
+│   ├── playtime.json              # Tempo jogado portátil (preservado entre PCs)
 │   ├── controller-config.json     # Preferências de controles
+│   ├── zerolauncher.log           # Log estruturado com rotação automática (512 KiB)
 │   └── covers/                    # Capas em cache local
 └── <console>/                     # Criado sob demanda ao instalar o emulador
     ├── games/                     # ROMs / ISOs

@@ -1,6 +1,6 @@
 # ZeroLauncher — Release Notes
 
-## v0.2.0 — Atualização 2026-12-13 (Streaming Sunshine, Tempo Jogado, Segurança, Performance e Qualidade)
+## v0.2.1 (2026-12-13) — Streaming Sunshine, Tempo Jogado, Segurança, Performance e Qualidade
 
 ### Novidades
 - **Streaming Remoto Integrado (Sunshine + Moonlight)**:
