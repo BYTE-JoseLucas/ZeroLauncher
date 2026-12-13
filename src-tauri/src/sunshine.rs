@@ -17,6 +17,7 @@ use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
+use tauri_plugin_opener::OpenerExt;
 use walkdir::WalkDir;
 
 #[cfg(windows)]
@@ -214,12 +215,22 @@ fn sunshine_meta_path(workspace: &Path) -> PathBuf {
 }
 
 fn generate_api_password(workspace: &Path) -> String {
+    let mut random_bytes = [0u8; 16];
+    if getrandom::getrandom(&mut random_bytes).is_ok() {
+        return format!("ZL-{}", hex::encode(random_bytes));
+    }
     let mut hasher = Sha256::new();
     hasher.update(workspace.to_string_lossy().as_bytes());
     hasher.update(Utc::now().to_rfc3339().as_bytes());
     hasher.update(std::process::id().to_le_bytes());
     let hex_str = hex::encode(hasher.finalize());
-    format!("ZL-{}", &hex_str[..20])
+    format!("ZL-{}", &hex_str[..24])
+}
+
+#[cfg(windows)]
+fn system32_binary(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    PathBuf::from(root).join("System32").join(name)
 }
 
 pub fn load_sunshine_settings(workspace: &Path) -> SunshineSettings {
@@ -328,7 +339,7 @@ pub fn detect_tailscale_ip() -> Option<String> {
         }
 
         // Fallback: check ipconfig for Tailscale CGNAT IPv4 (100.64.0.0/10)
-        let mut ipcfg = Command::new("ipconfig");
+        let mut ipcfg = Command::new(system32_binary("ipconfig.exe"));
         ipcfg.creation_flags(CREATE_NO_WINDOW);
         if let Ok(out) = ipcfg.output() {
             let text = String::from_utf8_lossy(&out.stdout);
@@ -351,7 +362,7 @@ pub fn detect_vigembus_installed() -> bool {
         if sys_driver.is_file() {
             return true;
         }
-        let mut cmd = Command::new("sc");
+        let mut cmd = Command::new(system32_binary("sc.exe"));
         cmd.args(["query", "ViGEmBus"])
             .creation_flags(CREATE_NO_WINDOW);
         if let Ok(out) = cmd.output() {
@@ -1136,8 +1147,13 @@ pub async fn unpair_moonlight_client(workspace: &Path, uuid: &str) -> Result<(),
     Ok(())
 }
 
-/// Downloads the official ViGEmBus driver installer and launches it so Windows prompts UAC cleanly.
-pub async fn download_and_launch_vigembus(github_token: Option<&str>) -> Result<String, String> {
+/// Downloads the official ViGEmBus driver installer and launches it via ShellExecute
+/// (no `cmd.exe` intermediary) so Windows prompts UAC cleanly.
+pub async fn download_and_launch_vigembus(
+    app: &AppHandle,
+    github_token: Option<&str>,
+) -> Result<String, String> {
+    const MAX_VIGEM_BYTES: u64 = 50 * 1024 * 1024;
     let client = build_http_client(github_token)?;
     let api_url = format!(
         "https://api.github.com/repos/{}/releases/latest",
@@ -1153,15 +1169,19 @@ pub async fn download_and_launch_vigembus(github_token: Option<&str>) -> Result<
     {
         if resp.status().is_success() {
             if let Ok(rel) = resp.json::<GhRelease>().await {
-                if let Some(asset) = rel
-                    .assets
-                    .iter()
-                    .find(|a| a.name.to_lowercase().ends_with(".exe"))
-                {
+                if let Some(asset) = rel.assets.iter().find(|a| {
+                    a.name.to_lowercase().ends_with(".exe")
+                        && a.browser_download_url
+                            .starts_with("https://github.com/nefarius/ViGEmBus/")
+                }) {
                     dl_url = asset.browser_download_url.clone();
                 }
             }
         }
+    }
+
+    if !dl_url.starts_with("https://github.com/nefarius/ViGEmBus/") {
+        return Err("URL do instalador ViGEmBus rejeitada por segurança.".to_string());
     }
 
     let resp = client
@@ -1175,23 +1195,38 @@ pub async fn download_and_launch_vigembus(github_token: Option<&str>) -> Result<
             resp.status()
         ));
     }
+    if resp.content_length().is_some_and(|len| len > MAX_VIGEM_BYTES) {
+        return Err("Instalador ViGEmBus excedeu o tamanho máximo permitido.".to_string());
+    }
 
     let bytes = resp
         .bytes()
         .await
         .map_err(|e| format!("Erro ao ler instalador do ViGEmBus: {}", e))?;
-    let installer_path = std::env::temp_dir().join("ZeroLauncher_ViGEmBus_Setup.exe");
+    if bytes.len() as u64 > MAX_VIGEM_BYTES {
+        return Err("Instalador ViGEmBus excedeu o tamanho máximo permitido.".to_string());
+    }
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "zl_vigembus_{}_{}",
+        std::process::id(),
+        Utc::now().timestamp_millis()
+    ));
+    fs::create_dir_all(&temp_dir)
+        .map_err(|e| format!("Erro ao criar pasta temporária do ViGEmBus: {}", e))?;
+    let installer_path = temp_dir.join("ViGEmBus_Setup.exe");
     fs::write(&installer_path, &bytes)
         .map_err(|e| format!("Erro ao salvar instalador do ViGEmBus: {}", e))?;
 
     #[cfg(windows)]
     {
-        // Use cmd /C start so Windows ShellExecute handles the UAC elevation prompt cleanly
-        Command::new("cmd")
-            .args(["/C", "start", "", &installer_path.to_string_lossy()])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
+        app.opener()
+            .open_path(installer_path.to_string_lossy().as_ref(), None::<&str>)
             .map_err(|e| format!("Erro ao abrir instalador do ViGEmBus: {}", e))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
     }
 
     Ok("Instalador oficial do ViGEmBus iniciado! Conclua a instalação e clique em Atualizar Status.".to_string())

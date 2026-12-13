@@ -592,8 +592,8 @@ async fn unpair_sunshine_client(workspace_path: String, uuid: String) -> Result<
 }
 
 #[tauri::command]
-async fn install_vigembus(github_token: Option<String>) -> Result<String, String> {
-    sunshine::download_and_launch_vigembus(github_token.as_deref()).await
+async fn install_vigembus(app: AppHandle, github_token: Option<String>) -> Result<String, String> {
+    sunshine::download_and_launch_vigembus(&app, github_token.as_deref()).await
 }
 
 #[tauri::command]

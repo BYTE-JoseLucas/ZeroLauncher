@@ -1249,10 +1249,44 @@ fn resolve_github_symlink_url(cover_url: &str, bytes: &[u8]) -> Option<String> {
     {
         return None;
     }
+    let target_filename = text.trim_start_matches("./");
+    if target_filename.contains("..")
+        || target_filename.contains('\\')
+        || target_filename.starts_with('/')
+    {
+        return None;
+    }
     let slash_idx = cover_url.rfind('/')?;
     let base = &cover_url[..=slash_idx];
-    let target_filename = text.trim_start_matches("./");
     Some(format!("{}{}", base, urlencoding::encode(target_filename)))
+}
+
+const MAX_COVER_BYTES: usize = 15 * 1024 * 1024; // 15 MiB
+
+fn validate_safe_cover_url(raw: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(raw).map_err(|_| "URL de capa inválida.".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("URL de capa deve usar HTTPS.".to_string());
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err("URL de capa sem host válido.".to_string());
+    };
+    let host_lower = host.to_lowercase();
+    if host_lower == "localhost" || host_lower.ends_with(".local") {
+        return Err("Host local não permitido para download de capa.".to_string());
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        let is_private = match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        };
+        if is_private {
+            return Err("Endereço IP privado não permitido para download de capa.".to_string());
+        }
+    }
+    Ok(())
 }
 
 async fn download_cover_to_cache(
@@ -1261,12 +1295,15 @@ async fn download_cover_to_cache(
     game_id: &str,
     cover_url: &str,
 ) -> Result<String, String> {
+    use futures_util::StreamExt;
+
     let mut current_url = cover_url.to_string();
     let mut content_type = String::new();
     let mut bytes = Vec::new();
 
     // Follow up to 2 Git symlink hops (common in libretro-thumbnails for Rev 1/Rev 2 ROMs)
     for _ in 0..3 {
+        validate_safe_cover_url(&current_url)?;
         let resp = client
             .get(&current_url)
             .send()
@@ -1276,6 +1313,12 @@ async fn download_cover_to_cache(
         if !resp.status().is_success() {
             return Err(format!("Falha ao baixar capa (HTTP {}).", resp.status()));
         }
+        if resp
+            .content_length()
+            .is_some_and(|len| len as usize > MAX_COVER_BYTES)
+        {
+            return Err("Arquivo de capa excede o limite máximo de 15 MB.".to_string());
+        }
 
         content_type = resp
             .headers()
@@ -1284,19 +1327,24 @@ async fn download_cover_to_cache(
             .unwrap_or("")
             .to_lowercase();
 
-        let chunk = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Erro ao ler bytes da capa: {}", e))?;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut stream = resp.bytes_stream();
+        while let Some(part) = stream.next().await {
+            let chunk = part.map_err(|e| format!("Erro ao ler bytes da capa: {}", e))?;
+            if buf.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+                return Err("Arquivo de capa excede o limite máximo de 15 MB.".to_string());
+            }
+            buf.extend_from_slice(&chunk);
+        }
 
-        if let Some(next_url) = resolve_github_symlink_url(&current_url, &chunk) {
+        if let Some(next_url) = resolve_github_symlink_url(&current_url, &buf) {
             if next_url != current_url {
                 current_url = next_url;
                 continue;
             }
         }
 
-        bytes = chunk.to_vec();
+        bytes = buf;
         break;
     }
 
@@ -1909,6 +1957,17 @@ mod tests {
             resolved.as_deref(),
             Some("https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/Donkey%20Kong%20Country%20%28USA%29.png")
         );
+        assert_eq!(
+            resolve_github_symlink_url(
+                "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Super_Nintendo_Entertainment_System/master/Named_Boxarts/Super%20Mario%20World%20%28USA%29.png",
+                b"../../etc/passwd.png"
+            ),
+            None
+        );
+        assert!(validate_safe_cover_url("https://raw.githubusercontent.com/a/b.png").is_ok());
+        assert!(validate_safe_cover_url("http://example.com/a.png").is_err());
+        assert!(validate_safe_cover_url("https://127.0.0.1/a.png").is_err());
+        assert!(validate_safe_cover_url("https://169.254.169.254/latest/meta-data/").is_err());
     }
 
     #[test]
