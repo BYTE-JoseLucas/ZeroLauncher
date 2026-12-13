@@ -100,6 +100,7 @@ impl SunshineManager {
             .lock()
             .map_err(|_| "Estado interno do Sunshine bloqueado.".to_string())?;
         if let Some(mut proc) = guard.take() {
+            log::info!("Encerrando Sunshine gerenciado (PID {}).", proc.child.id());
             let _ = proc.child.kill();
             let _ = proc.child.wait();
             return Ok(true);
@@ -147,7 +148,13 @@ impl SunshineManager {
         }
 
         if mode == "portable" {
-            let _ = ensure_sunshine_credentials(workspace, &exe_path, &effective_settings);
+            if let Err(err) = ensure_sunshine_credentials(workspace, &exe_path, &effective_settings)
+            {
+                log::warn!(
+                    "Falha ao inicializar credenciais locais do Sunshine: {}",
+                    err
+                );
+            }
         }
 
         let mut cmd = Command::new(&exe_path);

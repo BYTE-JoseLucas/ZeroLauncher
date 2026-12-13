@@ -2,6 +2,7 @@ mod catalog;
 mod controls;
 mod downloader;
 mod embed;
+mod logging;
 mod metadata;
 mod models;
 mod saves;
@@ -27,9 +28,11 @@ struct ActiveWorkspace(Mutex<Option<PathBuf>>);
 
 impl ActiveWorkspace {
     fn set(&self, path: PathBuf) {
+        logging::set_workspace_log_dir(&path);
         if let Ok(mut guard) = self.0.lock() {
             *guard = Some(path);
         }
+        log::info!("Workspace ativo selecionado.");
     }
 
     fn get(&self) -> Option<PathBuf> {
@@ -677,6 +680,8 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    logging::init();
+    log::info!("Iniciando ZeroLauncher v{}", env!("CARGO_PKG_VERSION"));
     tauri::Builder::default()
         .manage(ActiveWorkspace::default())
         .manage(EmbedManager::new())

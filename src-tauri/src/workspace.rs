@@ -73,8 +73,16 @@ pub fn backup_corrupt_file(path: &Path) -> Option<PathBuf> {
         Utc::now().timestamp_millis()
     ));
     if fs::rename(path, &backup).is_ok() || fs::copy(path, &backup).is_ok() {
+        log::warn!(
+            "Arquivo JSON corrompido movido para backup: '{}'",
+            backup.file_name().and_then(|n| n.to_str()).unwrap_or("?")
+        );
         Some(backup)
     } else {
+        log::warn!(
+            "Falha ao criar backup de arquivo JSON corrompido: '{}'",
+            fname
+        );
         None
     }
 }
@@ -418,7 +426,8 @@ pub fn load_library_cache(workspace: &Path) -> Result<LibraryCache, String> {
         fs::read_to_string(&path).map_err(|e| format!("Erro ao ler {}: {}", CACHE_FILENAME, e))?;
     let mut cache = match serde_json::from_str::<LibraryCache>(&raw) {
         Ok(c) => c,
-        Err(_) => {
+        Err(e) => {
+            log::warn!("library-cache.json corrompido ({}); recriando cache.", e);
             let _ = backup_corrupt_file(&path);
             LibraryCache {
                 schema_version: 1,

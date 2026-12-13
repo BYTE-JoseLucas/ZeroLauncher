@@ -871,8 +871,8 @@ pub fn ensure_directory_junction(link_path: &Path, target_path: &Path) -> Result
             Err(err) => {
                 let _ = fs::create_dir_all(link_path);
                 sync_dir_bidirectional(link_path, target_path);
-                eprintln!(
-                    "Aviso: não foi possível criar junction '{}' -> '{}': {} (usando sincronização bidirecional)",
+                log::warn!(
+                    "Não foi possível criar junction '{}' -> '{}': {} (usando sincronização bidirecional)",
                     link_path.display(),
                     target_path.display(),
                     err
