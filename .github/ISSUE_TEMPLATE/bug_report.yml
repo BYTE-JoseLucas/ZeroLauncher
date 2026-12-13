@@ -1,0 +1,40 @@
+name: Bug Report
+description: Reportar um erro ou comportamento inesperado no ZeroLauncher
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema de forma clara e objetiva.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abrir o ZeroLauncher
+        2. Selecionar o console...
+        3. Clicar em...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versão do ZeroLauncher
+      placeholder: "ex: 0.2.0 (portátil ou instalador NSIS)"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Ambiente (Windows / Disco / Emulador)
+      placeholder: "ex: Windows 11 24H2, SSD NTFS ou Google Drive G:\\, Ryujinx"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Trecho de log relevante (.metadata/zerolauncher.log)
+      description: Remova caminhos pessoais sensíveis antes de colar.
+      render: text

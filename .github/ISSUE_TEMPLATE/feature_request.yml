@@ -1,0 +1,23 @@
+name: Feature Request
+description: Sugerir um novo recurso, emulador ou melhoria de UX
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema ou necessidade essa ideia resolve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Solução sugerida
+      description: Descreva como você imagina o comportamento no ZeroLauncher.
+    validations:
+      required: true
+  - type: textarea
+    id: portability
+    attributes:
+      label: Impacto no modo portátil (opcional)
+      description: Precisa de pastas dedicadas, configurações extras ou alterações em saves?
