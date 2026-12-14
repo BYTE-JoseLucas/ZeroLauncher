@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-13T07:20:19Z",
+  "updated_at": "2026-12-14T03:17:15Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.226/pcsx2-v2.9.226-windows-x64-Qt.7z",
-      "latest_version": "v2.9.226",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.233/pcsx2-v2.9.233-windows-x64-Qt.7z",
+      "latest_version": "v2.9.233",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
@@ -400,8 +400,8 @@
       "repo": "azahar-emu/azahar",
       "api_base": null,
       "asset_pattern": "(?i)^azahar-windows-msvc-[0-9.]+\\.zip$",
-      "download_url": "https://github.com/azahar-emu/azahar/releases/download/2127.1/azahar-windows-msvc-2127.1.zip",
-      "latest_version": "2127.1",
+      "download_url": "https://github.com/azahar-emu/azahar/releases/download/2127.1.1/azahar-windows-msvc-2127.1.1.zip",
+      "latest_version": "2127.1.1",
       "executable_name": "azahar.exe",
       "executable_fallbacks": [
         "azahar.exe",
