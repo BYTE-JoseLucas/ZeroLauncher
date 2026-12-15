@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-14T03:17:15Z",
+  "updated_at": "2026-12-15T00:35:21Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.233/pcsx2-v2.9.233-windows-x64-Qt.7z",
-      "latest_version": "v2.9.233",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.236/pcsx2-v2.9.236-windows-x64-Qt.7z",
+      "latest_version": "v2.9.236",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
@@ -659,7 +659,7 @@
       "repo": "xemu-project/xemu",
       "api_base": null,
       "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
-      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.140-14-g216b00c951-windows-x86_64.zip",
+      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.140-16-g2ec8a5f240-windows-x86_64.zip",
       "latest_version": "pre-release",
       "executable_name": "xemu.exe",
       "executable_fallbacks": [
@@ -728,8 +728,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-09-547a7f5494832680ed740ac4f77ca16f0c7d0ba7/shadps4-win64-sdl-2026-12-09-547a7f5.zip",
-      "latest_version": "Pre-release-shadPS4-2026-12-09-547a7f5494832680ed740ac4f77ca16f0c7d0ba7",
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-14-e2481d4d6d130297877919270f458fbc2b470e99/shadps4-win64-sdl-2026-12-14-e2481d4.zip",
+      "latest_version": "Pre-release-shadPS4-2026-12-14-e2481d4d6d130297877919270f458fbc2b470e99",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
