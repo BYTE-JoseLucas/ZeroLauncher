@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-16T01:55:03Z",
+  "updated_at": "2026-12-16T16:42:31Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -728,8 +728,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-15-1527741410d382beb5391af2034d43f975bad1ac/shadps4-win64-sdl-2026-12-15-1527741.zip",
-      "latest_version": "Pre-release-shadPS4-2026-12-15-1527741410d382beb5391af2034d43f975bad1ac",
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-16-14d60f41c45d9ba9d1aaf11fb4709341dc2c4452/shadps4-win64-sdl-2026-12-16-14d60f4.zip",
+      "latest_version": "Pre-release-shadPS4-2026-12-16-14d60f41c45d9ba9d1aaf11fb4709341dc2c4452",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
