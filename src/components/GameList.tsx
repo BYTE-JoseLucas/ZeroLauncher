@@ -54,6 +54,8 @@ export type SortColumn =
   | "activity"
   | "file_size_bytes";
 
+const GRID_PAGE_SIZE = 48;
+
 export type SortDirection = "asc" | "desc";
 
 interface GameListProps {
@@ -171,6 +173,8 @@ const GameListComponent: React.FC<GameListProps> = ({
     start: 0,
     end: 60,
   });
+  const [gridVisibleCount, setGridVisibleCount] = useState(GRID_PAGE_SIZE);
+  const gridSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const installedCount = emulators.filter((e) => e.installed).length;
 
@@ -316,6 +320,45 @@ const GameListComponent: React.FC<GameListProps> = ({
   const isVirtualized =
     viewMode === "list" && sortedGroups.length > VIRTUALIZE_THRESHOLD;
   const estimatedRowHeight = density === "compact" ? 52 : 66;
+
+  // Reset Grid progressive window when filter/sort/view changes
+  useEffect(() => {
+    if (viewMode === "grid") {
+      setGridVisibleCount(GRID_PAGE_SIZE);
+    }
+  }, [sortedGroups, viewMode]);
+
+  // Auto-expand Grid window so keyboard/gamepad navigation always reveals focused cards
+  useEffect(() => {
+    if (viewMode === "grid" && selectedIndex >= gridVisibleCount) {
+      setGridVisibleCount(
+        Math.min(
+          sortedGroups.length,
+          Math.ceil((selectedIndex + 1) / GRID_PAGE_SIZE) * GRID_PAGE_SIZE
+        )
+      );
+    }
+  }, [viewMode, selectedIndex, gridVisibleCount, sortedGroups.length]);
+
+  // Progressive infinite loading in Grid mode via IntersectionObserver
+  useEffect(() => {
+    if (viewMode !== "grid" || gridVisibleCount >= sortedGroups.length) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const sentinel = gridSentinelRef.current;
+    if (!sentinel) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setGridVisibleCount((prev) =>
+            Math.min(sortedGroups.length, prev + GRID_PAGE_SIZE)
+          );
+        }
+      },
+      { rootMargin: "320px" }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [viewMode, gridVisibleCount, sortedGroups.length]);
 
   // Lightweight windowing for large libraries (>100 games) in List mode
   useEffect(() => {
@@ -597,9 +640,10 @@ const GameListComponent: React.FC<GameListProps> = ({
 
         {sortedGroups.length > 0 ? (
           viewMode === "grid" ? (
-            /* Grid View (16:9 Cover Cards, object-contain with soft blurred backdrop) */
-            <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {sortedGroups.map((group, idx) => {
+            /* Grid View (16:9 Cover Cards, progressive windowing for large libraries) */
+            <>
+              <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {sortedGroups.slice(0, gridVisibleCount).map((group, idx) => {
                 const game = group.primary;
                 const isSelected = idx === selectedIndex;
                 const meta = getConsoleMeta(game.console_id);
@@ -755,7 +799,27 @@ const GameListComponent: React.FC<GameListProps> = ({
                   </div>
                 );
               })}
-            </div>
+              </div>
+              {gridVisibleCount < sortedGroups.length && (
+                <div
+                  ref={gridSentinelRef}
+                  className="flex items-center justify-center pb-5 pt-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setGridVisibleCount((prev) =>
+                        Math.min(sortedGroups.length, prev + GRID_PAGE_SIZE)
+                      )
+                    }
+                    className="rounded-lg border border-[#242838] bg-[#13151d] px-4 py-1.5 text-xs font-medium text-[#d1d5db] transition-colors hover:border-[#6d5dfc]/60 hover:text-white cursor-pointer"
+                  >
+                    Carregar mais jogos ({sortedGroups.length - gridVisibleCount}{" "}
+                    restantes)
+                  </button>
+                </div>
+              )}
+            </>
           ) : (
             /* Refined Table View (Unified Platform+Emulator & Activity columns + Version Badges) */
             <div className="flex-1 overflow-x-auto">
