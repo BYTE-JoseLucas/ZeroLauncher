@@ -37,11 +37,21 @@ struct LibretroIndexCache {
 }
 
 fn build_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .user_agent("ZeroLauncher/0.1.0 (https://github.com/BYTE-JoseLucas/ZeroLauncher)")
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(concat!(
+            "ZeroLauncher/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/BYTE-JoseLucas/ZeroLauncher)"
+        ))
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = CLIENT.set(client.clone());
+    Ok(client)
 }
 
 fn has_screenscraper_credentials(settings: &MetadataSettings) -> bool {

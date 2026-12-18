@@ -240,12 +240,22 @@ pub fn to_settings_view(cfg: &RetroAchievementsConfig) -> RetroAchievementsSetti
 }
 
 fn build_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .user_agent("ZeroLauncher/0.2.1 (Windows; RetroAchievements Integration)")
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(concat!(
+            "ZeroLauncher/",
+            env!("CARGO_PKG_VERSION"),
+            " (Windows; RetroAchievements Integration)"
+        ))
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(25))
         .build()
-        .map_err(|e| format!("Erro ao criar cliente HTTP: {}", e))
+        .map_err(|e| format!("Erro ao criar cliente HTTP: {}", e))?;
+    let _ = CLIENT.set(client.clone());
+    Ok(client)
 }
 
 fn validate_ra_media_url(raw: &str) -> Result<String, String> {

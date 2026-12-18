@@ -460,18 +460,32 @@ fn extract_core_zip_safe(zip_path: &Path, cores_dir: &Path) -> Result<(), String
     Ok(())
 }
 
+fn shared_retroarch_client() -> Result<reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(concat!(
+            "ZeroLauncher/",
+            env!("CARGO_PKG_VERSION"),
+            " (Windows; Portable RetroArch Installer)"
+        ))
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|e| format!("Erro ao iniciar cliente HTTP: {}", e))?;
+    let _ = CLIENT.set(client.clone());
+    Ok(client)
+}
+
 /// Downloads and installs portable RetroArch + the 6 retro Libretro cores into `.tools/retroarch/`.
 pub async fn install_portable_retroarch(
     app: &AppHandle,
     workspace: &Path,
     ra_cfg: &RetroAchievementsConfig,
 ) -> Result<RetroArchStatus, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("ZeroLauncher/0.2.1 (Windows; Portable RetroArch Installer)")
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(600))
-        .build()
-        .map_err(|e| format!("Erro ao iniciar cliente HTTP: {}", e))?;
+    let client = shared_retroarch_client()?;
 
     let install_root = retroarch_dir(workspace);
     fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
@@ -680,12 +694,7 @@ pub async fn install_single_core(
         )
     })?;
 
-    let client = reqwest::Client::builder()
-        .user_agent("ZeroLauncher/0.2.1 (Windows; Portable RetroArch Core Installer)")
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(600))
-        .build()
-        .map_err(|e| format!("Erro ao iniciar cliente HTTP: {}", e))?;
+    let client = shared_retroarch_client()?;
 
     let install_root = retroarch_dir(workspace);
     fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
