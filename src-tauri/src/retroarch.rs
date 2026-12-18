@@ -997,7 +997,7 @@ mod tests {
 
     #[test]
     fn test_is_safe_7z_entry_accepts_retroarch_and_blocks_traversal() {
-        let dst_root = Path::new(r"G:\Meu Drive\Emuladores\ZeroLauncher\.tools\retroarch");
+        let dst_root = Path::new(r"D:\PortableApps\ZeroLauncher\.tools\retroarch");
         let valid_name = "RetroArch-Win64/assets/COPYING";
         let valid_dest = dst_root.join(valid_name);
         assert!(is_safe_7z_entry(valid_name, dst_root, &valid_dest));
