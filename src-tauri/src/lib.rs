@@ -284,42 +284,50 @@ async fn uninstall_emulator(
 }
 
 #[tauri::command]
-fn reconfigure_saves(
+async fn reconfigure_saves(
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     emulator_id: String,
 ) -> Result<(), String> {
     workspace::validate_console_id(&emulator_id)?;
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
-    if retroarch::core_for_console(&emulator_id).is_some() {
-        if retroarch::retroarch_exe_path(&ws).is_none()
-            || retroarch::core_dll_path(&ws, &emulator_id).is_none()
-        {
-            return Err("Core RetroArch não encontrado. Instale-o primeiro.".to_string());
+    tokio::task::spawn_blocking(move || {
+        if retroarch::core_for_console(&emulator_id).is_some() {
+            if retroarch::retroarch_exe_path(&ws).is_none()
+                || retroarch::core_dll_path(&ws, &emulator_id).is_none()
+            {
+                return Err("Core RetroArch não encontrado. Instale-o primeiro.".to_string());
+            }
+            workspace::ensure_console_directories(&ws, &emulator_id)?;
+            let ra_cfg = retroachievements::load_ra_config(&ws);
+            retroarch::apply_retroarch_config(&ws, &ra_cfg, Some(&emulator_id))?;
+            return Ok(());
+        }
+        let emu_dir = workspace::emulators_dir(&ws).join(&emulator_id);
+        if !emu_dir.is_dir() {
+            return Err("Pasta do emulador não encontrada.".to_string());
         }
         workspace::ensure_console_directories(&ws, &emulator_id)?;
-        let ra_cfg = retroachievements::load_ra_config(&ws);
-        retroarch::apply_retroarch_config(&ws, &ra_cfg, Some(&emulator_id))?;
-        return Ok(());
-    }
-    let emu_dir = workspace::emulators_dir(&ws).join(&emulator_id);
-    if !emu_dir.is_dir() {
-        return Err("Pasta do emulador não encontrada.".to_string());
-    }
-    workspace::ensure_console_directories(&ws, &emulator_id)?;
-    saves::configure_emulator_saves(&ws, &emulator_id, &emu_dir)
+        saves::configure_emulator_saves(&ws, &emulator_id, &emu_dir)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao reconfigurar saves: {}", e))?
 }
 
 #[tauri::command]
-fn get_cached_games(
+async fn get_cached_games(
     app: AppHandle,
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
 ) -> Result<Vec<GameEntry>, String> {
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
-    let cache = workspace::load_library_cache(&ws)?;
-    Ok(cache.games)
+    tokio::task::spawn_blocking(move || {
+        let cache = workspace::load_library_cache(&ws)?;
+        Ok::<_, String>(cache.games)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao carregar jogos em cache: {}", e))?
 }
 
 #[tauri::command]
@@ -434,7 +442,7 @@ async fn save_and_stop_embedded_game(
 }
 
 #[tauri::command]
-fn get_game_save_info(
+async fn get_game_save_info(
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     console_id: String,
@@ -442,11 +450,13 @@ fn get_game_save_info(
 ) -> Result<GameSaveInfo, String> {
     workspace::validate_console_id(&console_id)?;
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
-    Ok(saves::get_game_save_info(&ws, &console_id, &rom_filename))
+    tokio::task::spawn_blocking(move || saves::get_game_save_info(&ws, &console_id, &rom_filename))
+        .await
+        .map_err(|e| format!("Erro interno ao consultar saves do jogo: {}", e))
 }
 
 #[tauri::command]
-fn get_game_addons(
+async fn get_game_addons(
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     console_id: String,
@@ -456,16 +466,14 @@ fn get_game_addons(
 ) -> Result<GameAddonsReport, String> {
     workspace::validate_console_id(&console_id)?;
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
-    if console_id == "switch" {
-        saves::sync_switch_mods(&ws);
-    }
-    Ok(saves::inspect_game_addons(
-        &ws,
-        &console_id,
-        &game_title,
-        &rom_filename,
-        &rom_full_path,
-    ))
+    tokio::task::spawn_blocking(move || {
+        if console_id == "switch" {
+            saves::sync_switch_mods(&ws);
+        }
+        saves::inspect_game_addons(&ws, &console_id, &game_title, &rom_filename, &rom_full_path)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao consultar DLCs/mods do jogo: {}", e))
 }
 
 #[tauri::command]
@@ -515,17 +523,19 @@ async fn fetch_all_metadata(
 }
 
 #[tauri::command]
-fn update_game_metadata(
+async fn update_game_metadata(
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     payload: UpdateGamePayload,
 ) -> Result<GameEntry, String> {
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
-    metadata::update_game_manual(&ws, payload)
+    tokio::task::spawn_blocking(move || metadata::update_game_manual(&ws, payload))
+        .await
+        .map_err(|e| format!("Erro interno ao atualizar metadados do jogo: {}", e))?
 }
 
 #[tauri::command]
-fn set_game_cover(
+async fn set_game_cover(
     app: AppHandle,
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
@@ -534,7 +544,11 @@ fn set_game_cover(
 ) -> Result<GameEntry, String> {
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
-    metadata::set_game_cover_from_local_file(&ws, &game_id, &source_image_path)
+    tokio::task::spawn_blocking(move || {
+        metadata::set_game_cover_from_local_file(&ws, &game_id, &source_image_path)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao atualizar capa do jogo: {}", e))?
 }
 
 #[tauri::command]
@@ -559,14 +573,18 @@ fn get_controller_config(
 }
 
 #[tauri::command]
-fn save_and_apply_controller_config(
+async fn save_and_apply_controller_config(
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     config: ControllerConfig,
 ) -> Result<Vec<String>, String> {
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
-    controls::save_controller_config(&ws, &config)?;
-    controls::apply_controls_to_all_emulators(&ws, &config)
+    tokio::task::spawn_blocking(move || {
+        controls::save_controller_config(&ws, &config)?;
+        controls::apply_controls_to_all_emulators(&ws, &config)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao salvar configuração de controles: {}", e))?
 }
 
 #[tauri::command]
