@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-17T21:47:33Z",
+  "updated_at": "2026-12-18T03:58:00Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -97,8 +97,8 @@
       "repo": "stenzek/duckstation",
       "api_base": null,
       "asset_pattern": "(?i)duckstation-windows-x64-release\\.zip$",
-      "download_url": "https://github.com/stenzek/duckstation/releases/download/preview/duckstation-windows-x64-release.zip",
-      "latest_version": "preview",
+      "download_url": "https://github.com/stenzek/duckstation/releases/download/v0.1-13173/duckstation-windows-x64-release.zip",
+      "latest_version": "v0.1-13173",
       "executable_name": "duckstation-qt-x64-ReleaseLTCG.exe",
       "executable_fallbacks": [
         "duckstation-qt",
