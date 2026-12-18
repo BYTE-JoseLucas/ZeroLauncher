@@ -161,63 +161,67 @@ async fn get_emulators_status(
 ) -> Result<Vec<EmulatorStatus>, String> {
     let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
-    let manifest = workspace::load_manifest(&ws).ok();
-    let cache = workspace::load_library_cache(&ws).ok();
+    tokio::task::spawn_blocking(move || {
+        let manifest = workspace::load_manifest(&ws).ok();
+        let cache = workspace::load_library_cache(&ws).ok();
 
-    let mut list = Vec::with_capacity(cat.emulators.len());
-    for entry in cat.emulators {
-        let exe_path = if entry.source_type == "retroarch_core" {
-            retroarch::retroarch_exe_path(&ws)
-                .and_then(|_| retroarch::core_dll_path(&ws, &entry.id))
-        } else {
-            let emu_dir = workspace::emulators_dir(&ws).join(&entry.id);
-            downloader::find_emulator_executable(&emu_dir, &entry)
-        };
-        let manifest_info = manifest
-            .as_ref()
-            .and_then(|m| m.installed_emulators.get(&entry.id));
+        let mut list = Vec::with_capacity(cat.emulators.len());
+        for entry in cat.emulators {
+            let exe_path = if entry.source_type == "retroarch_core" {
+                retroarch::retroarch_exe_path(&ws)
+                    .and_then(|_| retroarch::core_dll_path(&ws, &entry.id))
+            } else {
+                let emu_dir = workspace::emulators_dir(&ws).join(&entry.id);
+                downloader::find_emulator_executable(&emu_dir, &entry)
+            };
+            let manifest_info = manifest
+                .as_ref()
+                .and_then(|m| m.installed_emulators.get(&entry.id));
 
-        let installed = exe_path.is_some();
-        let games_dir = workspace::console_games_dir(&ws, &entry.id);
-        let saves_dir = workspace::console_saves_dir(&ws, &entry.id);
-        let games_dir_exists = games_dir.is_dir();
-        let sys_files =
-            saves::inspect_console_system_files(&ws, &entry.id, installed || games_dir_exists);
-        let games_count = cache
-            .as_ref()
-            .map(|c| c.games.iter().filter(|g| g.console_id == entry.id).count())
-            .unwrap_or(0);
+            let installed = exe_path.is_some();
+            let games_dir = workspace::console_games_dir(&ws, &entry.id);
+            let saves_dir = workspace::console_saves_dir(&ws, &entry.id);
+            let games_dir_exists = games_dir.is_dir();
+            let sys_files =
+                saves::inspect_console_system_files(&ws, &entry.id, installed || games_dir_exists);
+            let games_count = cache
+                .as_ref()
+                .map(|c| c.games.iter().filter(|g| g.console_id == entry.id).count())
+                .unwrap_or(0);
 
-        list.push(EmulatorStatus {
-            installed,
-            installed_version: manifest_info.map(|i| i.version.clone()).or_else(|| {
-                if installed {
-                    Some("local".to_string())
-                } else {
-                    None
-                }
-            }),
-            executable_found: exe_path.is_some(),
-            executable_path: exe_path.map(|p| p.to_string_lossy().to_string()),
-            games_dir: games_dir.to_string_lossy().to_string(),
-            saves_dir: saves_dir.to_string_lossy().to_string(),
-            games_dir_exists,
-            saves_configured: manifest_info.map(|i| i.saves_configured).unwrap_or(false),
-            games_count,
-            bios_dir: sys_files.bios_dir,
-            bios_label: sys_files.bios_label,
-            bios_ready: sys_files.bios_ready,
-            bios_files_count: sys_files.bios_files_count,
-            firmware_dir: sys_files.firmware_dir,
-            firmware_ready: sys_files.firmware_ready,
-            firmware_files_count: sys_files.firmware_files_count,
-            mods_dir: sys_files.mods_dir,
-            mods_count: sys_files.mods_count,
-            entry,
-        });
-    }
+            list.push(EmulatorStatus {
+                installed,
+                installed_version: manifest_info.map(|i| i.version.clone()).or_else(|| {
+                    if installed {
+                        Some("local".to_string())
+                    } else {
+                        None
+                    }
+                }),
+                executable_found: exe_path.is_some(),
+                executable_path: exe_path.map(|p| p.to_string_lossy().to_string()),
+                games_dir: games_dir.to_string_lossy().to_string(),
+                saves_dir: saves_dir.to_string_lossy().to_string(),
+                games_dir_exists,
+                saves_configured: manifest_info.map(|i| i.saves_configured).unwrap_or(false),
+                games_count,
+                bios_dir: sys_files.bios_dir,
+                bios_label: sys_files.bios_label,
+                bios_ready: sys_files.bios_ready,
+                bios_files_count: sys_files.bios_files_count,
+                firmware_dir: sys_files.firmware_dir,
+                firmware_ready: sys_files.firmware_ready,
+                firmware_files_count: sys_files.firmware_files_count,
+                mods_dir: sys_files.mods_dir,
+                mods_count: sys_files.mods_count,
+                entry,
+            });
+        }
 
-    Ok(list)
+        list
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao consultar status dos emuladores: {}", e))
 }
 
 #[tauri::command]

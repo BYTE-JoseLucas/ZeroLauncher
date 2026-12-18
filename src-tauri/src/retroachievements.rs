@@ -1100,9 +1100,15 @@ pub async fn sync_all_achievements(
     ),
     String,
 > {
-    let cfg = load_ra_config(workspace);
-    let cache = load_library_cache(workspace)?;
-    let mut progress_map = load_cached_progress_map(workspace);
+    let ws_load = workspace.to_path_buf();
+    let (cfg, cache, mut progress_map) = tokio::task::spawn_blocking(move || {
+        let cfg = load_ra_config(&ws_load);
+        let cache = load_library_cache(&ws_load)?;
+        let progress_map = load_cached_progress_map(&ws_load);
+        Ok::<_, String>((cfg, cache, progress_map))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao carregar biblioteca para RA: {}", e))??;
 
     if !cfg.username.trim().is_empty() && !cfg.web_api_key.trim().is_empty() {
         let client = build_http_client()?;
@@ -1125,78 +1131,90 @@ pub async fn sync_all_achievements(
             }
         }
 
-        let mut game_map = load_game_map(workspace);
-        let now = Utc::now().to_rfc3339();
+        let ws_match = workspace.to_path_buf();
+        let games_match = cache.games.clone();
+        progress_map = tokio::task::spawn_blocking(move || {
+            let mut game_map = load_game_map(&ws_match);
+            let now = Utc::now().to_rfc3339();
 
-        for game in &cache.games {
-            let Some(sys_id) = ra_system_id_for_console(&game.console_id) else {
-                continue;
-            };
-            let Some(sys_list) = catalogs.get(&sys_id) else {
-                continue;
-            };
-
-            let matched_entry = if let Some(&existing_ra_id) = game_map.get(&game.id) {
-                sys_list.iter().find(|e| e.id == existing_ra_id)
-            } else {
-                let rom_hash =
-                    compute_rcheevos_rom_hash(&game.console_id, Path::new(&game.rom_full_path));
-                match_game_in_ra_catalog(game, rom_hash.as_deref(), sys_list).map(|(e, _)| e)
-            };
-
-            if let Some(ra_entry) = matched_entry {
-                game_map.insert(game.id.clone(), ra_entry.id);
-                let comp = user_completion.get(&ra_entry.id);
-                let total_count = comp
-                    .map(|c| c.max_possible.max(ra_entry.num_achievements))
-                    .unwrap_or(ra_entry.num_achievements);
-                let unlocked_count = comp.map(|c| c.num_awarded).unwrap_or(0);
-                let unlocked_hc = comp.map(|c| c.num_awarded_hardcore).unwrap_or(0);
-                let completion_pct = if total_count > 0 {
-                    ((unlocked_count as f32 / total_count as f32) * 100.0 * 10.0).round() / 10.0
-                } else {
-                    0.0
+            for game in &games_match {
+                let Some(sys_id) = ra_system_id_for_console(&game.console_id) else {
+                    continue;
+                };
+                let Some(sys_list) = catalogs.get(&sys_id) else {
+                    continue;
                 };
 
-                progress_map.insert(
-                    game.id.clone(),
-                    GameAchievementsSummary {
-                        game_id: game.id.clone(),
-                        provider: "retroachievements".to_string(),
-                        external_id: Some(ra_entry.id.to_string()),
-                        external_url: Some(format!(
-                            "https://retroachievements.org/game/{}",
-                            ra_entry.id
-                        )),
-                        unlocked_count,
-                        unlocked_hardcore_count: unlocked_hc,
-                        total_count,
-                        earned_points: 0,
-                        total_points: ra_entry.points,
-                        completion_pct,
-                        mastered: comp.map(|c| c.mastered).unwrap_or(false),
-                        beaten: comp.map(|c| c.beaten).unwrap_or(false),
-                        platinum_count: 0,
-                        gold_count: 0,
-                        silver_count: 0,
-                        bronze_count: 0,
-                        updated_at: now.clone(),
-                    },
-                );
+                let matched_entry = if let Some(&existing_ra_id) = game_map.get(&game.id) {
+                    sys_list.iter().find(|e| e.id == existing_ra_id)
+                } else {
+                    let rom_hash =
+                        compute_rcheevos_rom_hash(&game.console_id, Path::new(&game.rom_full_path));
+                    match_game_in_ra_catalog(game, rom_hash.as_deref(), sys_list).map(|(e, _)| e)
+                };
+
+                if let Some(ra_entry) = matched_entry {
+                    game_map.insert(game.id.clone(), ra_entry.id);
+                    let comp = user_completion.get(&ra_entry.id);
+                    let total_count = comp
+                        .map(|c| c.max_possible.max(ra_entry.num_achievements))
+                        .unwrap_or(ra_entry.num_achievements);
+                    let unlocked_count = comp.map(|c| c.num_awarded).unwrap_or(0);
+                    let unlocked_hc = comp.map(|c| c.num_awarded_hardcore).unwrap_or(0);
+                    let completion_pct = if total_count > 0 {
+                        ((unlocked_count as f32 / total_count as f32) * 100.0 * 10.0).round() / 10.0
+                    } else {
+                        0.0
+                    };
+
+                    progress_map.insert(
+                        game.id.clone(),
+                        GameAchievementsSummary {
+                            game_id: game.id.clone(),
+                            provider: "retroachievements".to_string(),
+                            external_id: Some(ra_entry.id.to_string()),
+                            external_url: Some(format!(
+                                "https://retroachievements.org/game/{}",
+                                ra_entry.id
+                            )),
+                            unlocked_count,
+                            unlocked_hardcore_count: unlocked_hc,
+                            total_count,
+                            earned_points: 0,
+                            total_points: ra_entry.points,
+                            completion_pct,
+                            mastered: comp.map(|c| c.mastered).unwrap_or(false),
+                            beaten: comp.map(|c| c.beaten).unwrap_or(false),
+                            platinum_count: 0,
+                            gold_count: 0,
+                            silver_count: 0,
+                            bronze_count: 0,
+                            updated_at: now.clone(),
+                        },
+                    );
+                }
             }
+
+            let _ = save_game_map(&ws_match, &game_map);
+            let _ = save_cached_progress_map(&ws_match, &progress_map);
+            progress_map
+        })
+        .await
+        .map_err(|e| format!("Erro interno ao processar hashes e progresso RA: {}", e))?;
+    }
+
+    // Always merge offline PlayStation local trophies (RPCS3, shadPS4, Vita3K) off the async runtime
+    let ws_fin = workspace.to_path_buf();
+    let games_fin = cache.games;
+    tokio::task::spawn_blocking(move || {
+        let local_trophies = trophies::scan_all_local_trophy_summaries(&ws_fin, &games_fin);
+        for (gid, summary) in local_trophies {
+            progress_map.insert(gid, summary);
         }
-
-        let _ = save_game_map(workspace, &game_map);
-        let _ = save_cached_progress_map(workspace, &progress_map);
-    }
-
-    // Always merge offline PlayStation local trophies (RPCS3, shadPS4, Vita3K)
-    let local_trophies = trophies::scan_all_local_trophy_summaries(workspace, &cache.games);
-    for (gid, summary) in local_trophies {
-        progress_map.insert(gid, summary);
-    }
-
-    Ok((get_ra_status(workspace), progress_map))
+        (get_ra_status(&ws_fin), progress_map)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao ler troféus locais: {}", e))
 }
 
 /// Fetches detailed achievement/trophy list for a single game (on demand in GameDetailModal).
@@ -1204,30 +1222,68 @@ pub async fn get_game_achievements_detail(
     workspace: &Path,
     game_id: &str,
 ) -> Result<Option<GameAchievementsDetail>, String> {
-    let cache = load_library_cache(workspace)?;
-    let game = cache
-        .games
-        .iter()
-        .find(|g| g.id == game_id)
-        .ok_or_else(|| "Jogo não encontrado na biblioteca.".to_string())?;
-
-    // 1. Offline PlayStation Local Trophies (PS3 / PS4 / Vita) — works without any login!
-    if trophies::is_local_trophy_console(&game.console_id) {
-        return Ok(trophies::get_local_game_trophies(workspace, game));
+    enum DetailPrep {
+        Done(Option<GameAchievementsDetail>),
+        FetchRa {
+            game: Box<GameEntry>,
+            cfg: RetroAchievementsConfig,
+            sys_id: u32,
+            game_map: HashMap<String, u64>,
+            rom_hash: Option<String>,
+        },
     }
 
-    // 2. RetroAchievements (requires supported console + connected account + Web API Key)
-    let Some(sys_id) = ra_system_id_for_console(&game.console_id) else {
-        return Ok(None);
+    let ws_prep = workspace.to_path_buf();
+    let gid_prep = game_id.to_string();
+    let prep = tokio::task::spawn_blocking(move || {
+        let cache = load_library_cache(&ws_prep)?;
+        let game = cache
+            .games
+            .into_iter()
+            .find(|g| g.id == gid_prep)
+            .ok_or_else(|| "Jogo não encontrado na biblioteca.".to_string())?;
+
+        // 1. Offline PlayStation Local Trophies (PS3 / PS4 / Vita) — works without any login!
+        if trophies::is_local_trophy_console(&game.console_id) {
+            return Ok::<_, String>(DetailPrep::Done(trophies::get_local_game_trophies(
+                &ws_prep, &game,
+            )));
+        }
+
+        // 2. RetroAchievements (requires supported console + connected account + Web API Key)
+        let Some(sys_id) = ra_system_id_for_console(&game.console_id) else {
+            return Ok(DetailPrep::Done(None));
+        };
+        let cfg = load_ra_config(&ws_prep);
+        if cfg.username.trim().is_empty() || cfg.web_api_key.trim().is_empty() {
+            return Ok(DetailPrep::Done(None));
+        }
+
+        let game_map = load_game_map(&ws_prep);
+        let rom_hash = compute_rcheevos_rom_hash(&game.console_id, Path::new(&game.rom_full_path));
+        Ok(DetailPrep::FetchRa {
+            game: Box::new(game),
+            cfg,
+            sys_id,
+            game_map,
+            rom_hash,
+        })
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao preparar detalhes de conquistas: {}", e))??;
+
+    let (game, cfg, sys_id, mut game_map, rom_hash) = match prep {
+        DetailPrep::Done(result) => return Ok(result),
+        DetailPrep::FetchRa {
+            game,
+            cfg,
+            sys_id,
+            game_map,
+            rom_hash,
+        } => (game, cfg, sys_id, game_map, rom_hash),
     };
-    let cfg = load_ra_config(workspace);
-    if cfg.username.trim().is_empty() || cfg.web_api_key.trim().is_empty() {
-        return Ok(None);
-    }
 
     let client = build_http_client()?;
-    let mut game_map = load_game_map(workspace);
-    let rom_hash = compute_rcheevos_rom_hash(&game.console_id, Path::new(&game.rom_full_path));
 
     let (ra_game_id, match_method) = if let Some(&id) = game_map.get(&game.id) {
         (id, if rom_hash.is_some() { "hash" } else { "title" })
@@ -1238,7 +1294,7 @@ pub async fn get_game_achievements_detail(
             return Ok(None);
         };
         let Some((matched, method)) =
-            match_game_in_ra_catalog(game, rom_hash.as_deref(), &sys_list)
+            match_game_in_ra_catalog(&game, rom_hash.as_deref(), &sys_list)
         else {
             return Ok(None);
         };
