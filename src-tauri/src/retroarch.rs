@@ -479,177 +479,226 @@ fn shared_retroarch_client() -> Result<reqwest::Client, String> {
     Ok(client)
 }
 
+/// Ensures the shared portable RetroArch runtime exists under `.tools/retroarch/`,
+/// downloading and extracting `RetroArch.7z` once under a lock to avoid concurrent races.
+/// Returns `Ok(true)` if the base runtime was freshly installed, `Ok(false)` if already present.
+async fn ensure_retroarch_base_installed<F>(
+    client: &reqwest::Client,
+    workspace: &Path,
+    tmp_dir: &Path,
+    on_progress: F,
+) -> Result<bool, String>
+where
+    F: Fn(&str, u64, Option<u64>, f64, &str),
+{
+    let _guard = base_install_lock().lock().await;
+    if retroarch_exe_path(workspace).is_some() {
+        return Ok(false);
+    }
+
+    let install_root = retroarch_dir(workspace);
+    fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
+
+    on_progress(
+        "downloading",
+        0,
+        None,
+        3.0,
+        "Baixando base compartilhada do RetroArch portátil (apenas na 1ª vez)...",
+    );
+
+    let resp = client
+        .get(RETROARCH_7Z_URL)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao baixar RetroArch portátil: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Buildbot Libretro retornou HTTP {} ao baixar RetroArch.",
+            resp.status().as_u16()
+        ));
+    }
+
+    let total = resp.content_length();
+    if total.is_some_and(|t| t > MAX_RETROARCH_DOWNLOAD_BYTES) {
+        return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
+    }
+    let archive_path = tmp_dir.join("RetroArch.7z");
+    let mut file = File::create(&archive_path).map_err(|e| e.to_string())?;
+    let mut downloaded: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    let mut last_emit = std::time::Instant::now();
+
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| format!("Erro no download do RetroArch: {}", e))?;
+        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        if downloaded > MAX_RETROARCH_DOWNLOAD_BYTES {
+            drop(file);
+            return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
+        }
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        if last_emit.elapsed().as_millis() >= 200 {
+            let pct = total
+                .map(|t| 3.0 + (downloaded as f64 / t as f64) * 52.0)
+                .unwrap_or(28.0);
+            on_progress(
+                "downloading",
+                downloaded,
+                total,
+                pct,
+                &format!(
+                    "Baixando base RetroArch portátil ({:.1} MB)...",
+                    downloaded as f64 / (1024.0 * 1024.0)
+                ),
+            );
+            last_emit = std::time::Instant::now();
+        }
+    }
+    drop(file);
+
+    on_progress(
+        "extracting",
+        downloaded,
+        total,
+        60.0,
+        "Extraindo base RetroArch portátil...",
+    );
+
+    let archive_clone = archive_path.clone();
+    tokio::task::spawn_blocking(move || extract_7z_safe(&archive_clone, &install_root))
+        .await
+        .map_err(|e| format!("Erro interno na extração do RetroArch: {}", e))??;
+
+    Ok(true)
+}
+
+/// Downloads and extracts a single Libretro core `.zip` into `.tools/retroarch/.../cores/`.
+/// Returns `(version_from_last_modified, archive_bytes_len)`.
+async fn download_and_extract_core(
+    client: &reqwest::Client,
+    workspace: &Path,
+    tmp_dir: &Path,
+    spec: &RetroArchCoreSpec,
+    override_url: Option<&str>,
+) -> Result<(String, u64), String> {
+    let core_url = override_url
+        .filter(|u| u.starts_with("https://"))
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("{}{}.zip", CORES_BASE_URL, spec.dll_name));
+
+    let resp = client
+        .get(&core_url)
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao baixar core {}: {}", spec.core_name, e))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Buildbot Libretro retornou HTTP {} ao baixar o core {}.",
+            resp.status().as_u16(),
+            spec.core_name
+        ));
+    }
+
+    let core_version = resp
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| chrono::DateTime::parse_from_rfc2822(s).ok())
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| "libretro-latest".to_string());
+
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAX_CORE_ZIP_BYTES)
+    {
+        return Err(format!(
+            "Core {} excedeu o limite máximo de 64 MiB.",
+            spec.core_name
+        ));
+    }
+
+    let core_bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Erro ao ler dados do core {}: {}", spec.core_name, e))?;
+    let bytes_len = core_bytes.len() as u64;
+    if bytes_len > MAX_CORE_ZIP_BYTES {
+        return Err(format!(
+            "Core {} excedeu o limite máximo de 64 MiB.",
+            spec.core_name
+        ));
+    }
+
+    let zip_path = tmp_dir.join(format!("{}.zip", spec.dll_name));
+    fs::write(&zip_path, &core_bytes).map_err(|e| e.to_string())?;
+
+    let cores_dir = retroarch_cores_dir(workspace);
+    fs::create_dir_all(&cores_dir).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || extract_core_zip_safe(&zip_path, &cores_dir))
+        .await
+        .map_err(|e| format!("Erro interno ao extrair core: {}", e))??;
+
+    Ok((core_version, bytes_len))
+}
+
 /// Downloads and installs portable RetroArch + the 6 retro Libretro cores into `.tools/retroarch/`.
+/// Kept for IPC compatibility; delegates to the shared single-core helpers.
 pub async fn install_portable_retroarch(
     app: &AppHandle,
     workspace: &Path,
     ra_cfg: &RetroAchievementsConfig,
 ) -> Result<RetroArchStatus, String> {
     let client = shared_retroarch_client()?;
-
-    let install_root = retroarch_dir(workspace);
-    fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
-
     let tmp_dir = std::env::temp_dir().join(format!(
         "zerolauncher_retroarch_{}",
         chrono::Utc::now().timestamp_millis()
     ));
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
 
-    // Step 1: Download & extract RetroArch if not already installed
-    if retroarch_exe_path(workspace).is_none() {
-        emit_ra_progress(
-            app,
-            "downloading",
-            0,
-            RETRO_CORES.len() + 1,
-            2.0,
-            "Baixando RetroArch portátil (Windows x64)...",
-        );
+    let res = async {
+        ensure_retroarch_base_installed(
+            &client,
+            workspace,
+            &tmp_dir,
+            |phase, _dl, _tot, pct, msg| {
+                emit_ra_progress(app, phase, 0, RETRO_CORES.len() + 1, pct, msg);
+            },
+        )
+        .await?;
 
-        let resp = client
-            .get(RETROARCH_7Z_URL)
-            .send()
-            .await
-            .map_err(|e| format!("Erro ao baixar RetroArch: {}", e))?;
-        if !resp.status().is_success() {
-            let _ = fs::remove_dir_all(&tmp_dir);
-            return Err(format!(
-                "Buildbot Libretro retornou HTTP {} ao baixar RetroArch.",
-                resp.status().as_u16()
-            ));
-        }
+        let cores_dir = retroarch_cores_dir(workspace);
+        fs::create_dir_all(&cores_dir).map_err(|e| e.to_string())?;
 
-        let total = resp.content_length();
-        if total.is_some_and(|t| t > MAX_RETROARCH_DOWNLOAD_BYTES) {
-            let _ = fs::remove_dir_all(&tmp_dir);
-            return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
-        }
-        let archive_path = tmp_dir.join("RetroArch.7z");
-        let mut file = File::create(&archive_path).map_err(|e| e.to_string())?;
-        let mut downloaded: u64 = 0;
-        let mut stream = resp.bytes_stream();
-        let mut last_emit = std::time::Instant::now();
-
-        while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|e| {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                format!("Erro no download do RetroArch: {}", e)
-            })?;
-            downloaded = downloaded.saturating_add(bytes.len() as u64);
-            if downloaded > MAX_RETROARCH_DOWNLOAD_BYTES {
-                drop(file);
-                let _ = fs::remove_dir_all(&tmp_dir);
-                return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
+        for (idx, spec) in RETRO_CORES.iter().enumerate() {
+            let pct = 65.0 + ((idx as f64 / RETRO_CORES.len() as f64) * 30.0);
+            if cores_dir.join(spec.dll_name).is_file() {
+                continue;
             }
-            file.write_all(&bytes).map_err(|e| e.to_string())?;
-            if last_emit.elapsed().as_millis() >= 250 {
-                let pct = total
-                    .map(|t| (downloaded as f64 / t as f64) * 55.0)
-                    .unwrap_or(25.0);
-                emit_ra_progress(
-                    app,
-                    "downloading",
-                    0,
-                    RETRO_CORES.len() + 1,
-                    pct,
-                    &format!(
-                        "Baixando RetroArch portátil ({:.1} MB)...",
-                        downloaded as f64 / (1024.0 * 1024.0)
-                    ),
-                );
-                last_emit = std::time::Instant::now();
-            }
-        }
-        drop(file);
-
-        emit_ra_progress(
-            app,
-            "extracting",
-            1,
-            RETRO_CORES.len() + 1,
-            60.0,
-            "Extraindo RetroArch portátil...",
-        );
-
-        let extract_target = install_root.clone();
-        let archive_clone = archive_path.clone();
-        let extract_res =
-            tokio::task::spawn_blocking(move || extract_7z_safe(&archive_clone, &extract_target))
-                .await
-                .map_err(|e| format!("Erro interno na extração do RetroArch: {}", e));
-        match extract_res {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) | Err(e) => {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                return Err(e);
-            }
-        }
-    }
-
-    // Step 2: Download & extract the 6 Libretro cores
-    let cores_dir = retroarch_cores_dir(workspace);
-    fs::create_dir_all(&cores_dir).map_err(|e| e.to_string())?;
-
-    for (idx, spec) in RETRO_CORES.iter().enumerate() {
-        let pct = 65.0 + ((idx as f64 / RETRO_CORES.len() as f64) * 30.0);
-        if cores_dir.join(spec.dll_name).is_file() {
-            continue;
-        }
-        emit_ra_progress(
-            app,
-            "cores",
-            idx + 1,
-            RETRO_CORES.len(),
-            pct,
-            &format!(
-                "Instalando core {} ({}) [{}/{}]...",
-                spec.core_name,
-                spec.console_name,
+            emit_ra_progress(
+                app,
+                "cores",
                 idx + 1,
-                RETRO_CORES.len()
-            ),
-        );
-
-        let url = format!("{}{}.zip", CORES_BASE_URL, spec.dll_name);
-        let resp = client
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("Erro ao baixar core {}: {}", spec.core_name, e))?;
-        if !resp.status().is_success() {
-            log::warn!(
-                "Falha ao baixar core {} ({}): HTTP {}",
-                spec.core_name,
-                url,
-                resp.status().as_u16()
+                RETRO_CORES.len(),
+                pct,
+                &format!(
+                    "Instalando core {} ({}) [{}/{}]...",
+                    spec.core_name,
+                    spec.console_name,
+                    idx + 1,
+                    RETRO_CORES.len()
+                ),
             );
-            continue;
+            if let Err(err) =
+                download_and_extract_core(&client, workspace, &tmp_dir, spec, None).await
+            {
+                log::warn!("Falha ao instalar core {}: {}", spec.core_name, err);
+            }
         }
-        if resp
-            .content_length()
-            .is_some_and(|n| n > MAX_CORE_ZIP_BYTES)
-        {
-            log::warn!("Core {} excedeu o limite de 64 MiB.", spec.core_name);
-            continue;
-        }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("Erro ao ler bytes do core {}: {}", spec.core_name, e))?;
-        if bytes.len() as u64 > MAX_CORE_ZIP_BYTES {
-            log::warn!("Core {} excedeu o limite de 64 MiB.", spec.core_name);
-            continue;
-        }
-        let zip_path = tmp_dir.join(format!("{}.zip", spec.dll_name));
-        fs::write(&zip_path, &bytes).map_err(|e| e.to_string())?;
-        let cdir = cores_dir.clone();
-        tokio::task::spawn_blocking(move || extract_core_zip_safe(&zip_path, &cdir))
-            .await
-            .map_err(|e| format!("Erro interno ao extrair core: {}", e))??;
+        Ok::<(), String>(())
     }
-
+    .await;
     let _ = fs::remove_dir_all(&tmp_dir);
+    res?;
 
     emit_ra_progress(
         app,
@@ -695,10 +744,6 @@ pub async fn install_single_core(
     })?;
 
     let client = shared_retroarch_client()?;
-
-    let install_root = retroarch_dir(workspace);
-    fs::create_dir_all(&install_root).map_err(|e| e.to_string())?;
-
     let tmp_dir = std::env::temp_dir().join(format!(
         "zerolauncher_ra_core_{}_{}",
         entry.id,
@@ -706,204 +751,50 @@ pub async fn install_single_core(
     ));
     fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
 
-    let mut installed_base_now = false;
+    let res = async {
+        let installed_base_now = ensure_retroarch_base_installed(
+            &client,
+            workspace,
+            &tmp_dir,
+            |phase, dl, total, pct, msg| {
+                emit_core_download_progress(app, &entry.id, phase, dl, total, pct, msg);
+            },
+        )
+        .await?;
 
-    // Step 1: Ensure shared portable RetroArch base runtime is installed (once)
-    {
-        let _guard = base_install_lock().lock().await;
-        if retroarch_exe_path(workspace).is_none() {
-            installed_base_now = true;
-            emit_core_download_progress(
-                app,
-                &entry.id,
-                "downloading",
-                0,
-                None,
-                3.0,
-                "Baixando base compartilhada do RetroArch portátil (apenas na 1ª vez)...",
-            );
+        let core_pct_start = if installed_base_now { 72.0 } else { 15.0 };
+        emit_core_download_progress(
+            app,
+            &entry.id,
+            "downloading",
+            0,
+            None,
+            core_pct_start,
+            &format!(
+                "Baixando core {} ({})...",
+                spec.core_name, spec.console_name
+            ),
+        );
 
-            let resp = client.get(RETROARCH_7Z_URL).send().await.map_err(|e| {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                format!("Erro ao baixar RetroArch portátil: {}", e)
-            })?;
-            if !resp.status().is_success() {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                return Err(format!(
-                    "Buildbot Libretro retornou HTTP {} ao baixar RetroArch.",
-                    resp.status().as_u16()
-                ));
-            }
-
-            let total = resp.content_length();
-            if total.is_some_and(|t| t > MAX_RETROARCH_DOWNLOAD_BYTES) {
-                let _ = fs::remove_dir_all(&tmp_dir);
-                return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
-            }
-            let archive_path = tmp_dir.join("RetroArch.7z");
-            let mut file = File::create(&archive_path).map_err(|e| e.to_string())?;
-            let mut downloaded: u64 = 0;
-            let mut stream = resp.bytes_stream();
-            let mut last_emit = std::time::Instant::now();
-
-            while let Some(chunk) = stream.next().await {
-                let bytes = chunk.map_err(|e| {
-                    let _ = fs::remove_dir_all(&tmp_dir);
-                    format!("Erro no download do RetroArch: {}", e)
-                })?;
-                downloaded = downloaded.saturating_add(bytes.len() as u64);
-                if downloaded > MAX_RETROARCH_DOWNLOAD_BYTES {
-                    drop(file);
-                    let _ = fs::remove_dir_all(&tmp_dir);
-                    return Err(
-                        "RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string()
-                    );
-                }
-                file.write_all(&bytes).map_err(|e| e.to_string())?;
-                if last_emit.elapsed().as_millis() >= 200 {
-                    let pct = total
-                        .map(|t| 3.0 + (downloaded as f64 / t as f64) * 52.0)
-                        .unwrap_or(28.0);
-                    emit_core_download_progress(
-                        app,
-                        &entry.id,
-                        "downloading",
-                        downloaded,
-                        total,
-                        pct,
-                        &format!(
-                            "Baixando base RetroArch portátil ({:.1} MB)...",
-                            downloaded as f64 / (1024.0 * 1024.0)
-                        ),
-                    );
-                    last_emit = std::time::Instant::now();
-                }
-            }
-            drop(file);
-
-            emit_core_download_progress(
-                app,
-                &entry.id,
-                "extracting",
-                downloaded,
-                total,
-                60.0,
-                "Extraindo base RetroArch portátil...",
-            );
-
-            let extract_target = install_root.clone();
-            let archive_clone = archive_path.clone();
-            let extract_res = tokio::task::spawn_blocking(move || {
-                extract_7z_safe(&archive_clone, &extract_target)
-            })
-            .await
-            .map_err(|e| format!("Erro interno na extração do RetroArch: {}", e));
-            match extract_res {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) | Err(e) => {
-                    let _ = fs::remove_dir_all(&tmp_dir);
-                    return Err(e);
-                }
-            }
-        }
+        download_and_extract_core(
+            &client,
+            workspace,
+            &tmp_dir,
+            spec,
+            entry.download_url.as_deref(),
+        )
+        .await
     }
-
-    // Step 2: Download & extract ONLY the requested Libretro core DLL
-    let core_pct_start = if installed_base_now { 72.0 } else { 15.0 };
-    emit_core_download_progress(
-        app,
-        &entry.id,
-        "downloading",
-        0,
-        None,
-        core_pct_start,
-        &format!(
-            "Baixando core {} ({})...",
-            spec.core_name, spec.console_name
-        ),
-    );
-
-    let core_url = entry
-        .download_url
-        .as_deref()
-        .filter(|u| u.starts_with("https://"))
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("{}{}.zip", CORES_BASE_URL, spec.dll_name));
-
-    let resp = client.get(&core_url).send().await.map_err(|e| {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        format!("Erro ao baixar core {}: {}", spec.core_name, e)
-    })?;
-    if !resp.status().is_success() {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        return Err(format!(
-            "Buildbot Libretro retornou HTTP {} ao baixar o core {}.",
-            resp.status().as_u16(),
-            spec.core_name
-        ));
-    }
-
-    let core_version = resp
-        .headers()
-        .get(reqwest::header::LAST_MODIFIED)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| chrono::DateTime::parse_from_rfc2822(s).ok())
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| "libretro-latest".to_string());
-
-    if resp
-        .content_length()
-        .is_some_and(|n| n > MAX_CORE_ZIP_BYTES)
-    {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        return Err(format!(
-            "Core {} excedeu o limite máximo de 64 MiB.",
-            spec.core_name
-        ));
-    }
-
-    let core_bytes = resp.bytes().await.map_err(|e| {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        format!("Erro ao ler dados do core {}: {}", spec.core_name, e)
-    })?;
-    if core_bytes.len() as u64 > MAX_CORE_ZIP_BYTES {
-        let _ = fs::remove_dir_all(&tmp_dir);
-        return Err(format!(
-            "Core {} excedeu o limite máximo de 64 MiB.",
-            spec.core_name
-        ));
-    }
-    let zip_path = tmp_dir.join(format!("{}.zip", spec.dll_name));
-    fs::write(&zip_path, &core_bytes).map_err(|e| e.to_string())?;
-
-    emit_core_download_progress(
-        app,
-        &entry.id,
-        "extracting",
-        core_bytes.len() as u64,
-        Some(core_bytes.len() as u64),
-        85.0,
-        &format!("Extraindo core {}...", spec.core_name),
-    );
-
-    let cores_dir = retroarch_cores_dir(workspace);
-    fs::create_dir_all(&cores_dir).map_err(|e| e.to_string())?;
-    let cdir_clone = cores_dir.clone();
-    let zip_clone = zip_path.clone();
-    let extract_core =
-        tokio::task::spawn_blocking(move || extract_core_zip_safe(&zip_clone, &cdir_clone))
-            .await
-            .map_err(|e| format!("Erro interno ao extrair core: {}", e));
+    .await;
     let _ = fs::remove_dir_all(&tmp_dir);
-    extract_core??;
+    let (core_version, bytes_len) = res?;
 
-    // Step 3: Create <console>/games, saves, bios & configure retroarch.cfg
     emit_core_download_progress(
         app,
         &entry.id,
         "configuring",
-        core_bytes.len() as u64,
-        Some(core_bytes.len() as u64),
+        bytes_len,
+        Some(bytes_len),
         94.0,
         &format!(
             "Configurando pastas {}/games, {}/saves e retroarch.cfg...",
@@ -939,8 +830,8 @@ pub async fn install_single_core(
         app,
         &entry.id,
         "completed",
-        core_bytes.len() as u64,
-        Some(core_bytes.len() as u64),
+        bytes_len,
+        Some(bytes_len),
         100.0,
         &format!("{} ({}) pronto!", entry.name, core_version),
     );
