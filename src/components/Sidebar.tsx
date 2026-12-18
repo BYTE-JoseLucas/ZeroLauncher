@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Cast,
   Gamepad2,
@@ -114,6 +114,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   });
 
   const [isResizing, setIsResizing] = useState(false);
+  const widthRef = useRef(width);
+  widthRef.current = width;
 
   const toggleCollapsed = useCallback(() => {
     setCollapsed((prev) => {
@@ -145,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
 
-    let latestWidth = width;
+    let latestWidth = widthRef.current;
     const onMouseMove = (e: MouseEvent) => {
       const clamped = clampSidebarWidth(e.clientX);
       latestWidth = clamped;
@@ -172,7 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [isResizing, width]);
+  }, [isResizing]);
 
   const handleResetWidth = () => {
     const next = clampSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
@@ -187,13 +189,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const installedPlatforms = visibleConsoleTabs.filter((cid) => cid !== "all");
   const allGamesCount = countsByConsole.all ?? 0;
 
-  const emuNameById = new Map<string, string>();
-  for (const e of emulators) {
-    emuNameById.set(
-      e.entry.id,
-      e.entry.console_full_name || e.entry.console_name
-    );
-  }
+  const emuNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const e of emulators) {
+      map.set(e.entry.id, e.entry.console_full_name || e.entry.console_name);
+    }
+    return map;
+  }, [emulators]);
 
   const effectiveWidth = collapsed ? SIDEBAR_COLLAPSED_WIDTH : width;
 
