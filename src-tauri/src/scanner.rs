@@ -1,4 +1,4 @@
-use crate::models::{Catalog, GameEntry, LibraryCache, ScanResult};
+use crate::models::{Catalog, EmulatorCatalogEntry, GameEntry, LibraryCache, ScanResult};
 use crate::workspace::{
     console_games_dir, hydrate_game_paths, load_library_cache, save_library_cache,
 };
@@ -158,7 +158,137 @@ pub fn is_switch_addon_or_update(rel_path: &str, filename: &str) -> bool {
     re_nonzero_ver().is_match(stem)
 }
 
-/// Scans ONLY the `<console>/games/` directories that currently exist inside `workspace`.
+struct DiscoveredRomFile {
+    path: PathBuf,
+    rel_path: String,
+    filename: String,
+    file_size: u64,
+}
+
+fn scan_single_console_files(
+    workspace: &Path,
+    emu: &EmulatorCatalogEntry,
+) -> Option<(String, Vec<DiscoveredRomFile>)> {
+    let games_dir = console_games_dir(workspace, &emu.id);
+    if !games_dir.is_dir() {
+        return None;
+    }
+
+    let allowed_exts: HashSet<String> = emu
+        .rom_extensions
+        .iter()
+        .map(|ext| ext.to_lowercase())
+        .collect();
+
+    // Collect all candidate files in this console's games directory
+    // For Switch, skip descending into mod/romfs/DLC/Update folders to avoid scanning thousands of asset files
+    let mut all_files: Vec<PathBuf> = Vec::new();
+    for entry in WalkDir::new(&games_dir)
+        .max_depth(3)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 || !e.file_type().is_dir() {
+                return true;
+            }
+            if matches!(emu.id.as_str(), "switch" | "switch_eden") {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                if matches!(
+                    name.as_str(),
+                    "dlc"
+                        | "dlcs"
+                        | "update"
+                        | "updates"
+                        | "upd"
+                        | "patch"
+                        | "patches"
+                        | "addons"
+                        | "romfs"
+                        | "exefs"
+                        | "mod"
+                        | "mods"
+                        | "cheats"
+                        | "atmosphere"
+                        | "contents"
+                ) || name.contains("tradu")
+                    || name.contains("patch")
+                {
+                    return false;
+                }
+            }
+            true
+        })
+        .filter_map(|e| e.ok())
+    {
+        if entry.file_type().is_file() {
+            all_files.push(entry.into_path());
+        }
+    }
+
+    // Track directories that contain .cue or .m3u sheets so raw .bin audio tracks are not duplicated
+    let mut dirs_with_cue_or_m3u: HashSet<PathBuf> = HashSet::new();
+    for path in &all_files {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            let ext_lower = ext.to_lowercase();
+            if ext_lower == "cue" || ext_lower == "m3u" {
+                if let Some(parent) = path.parent() {
+                    dirs_with_cue_or_m3u.insert(parent.to_path_buf());
+                }
+            }
+        }
+    }
+
+    let mut rom_files = Vec::new();
+    for path in all_files {
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let ext_lower = ext.to_lowercase();
+        if !allowed_exts.contains(&ext_lower) {
+            continue;
+        }
+
+        // Skip .bin files when a .cue/.m3u exists in the same folder
+        if ext_lower == "bin" {
+            if let Some(parent) = path.parent() {
+                if dirs_with_cue_or_m3u.contains(parent) {
+                    continue;
+                }
+            }
+        }
+
+        let rel_path = path
+            .strip_prefix(workspace)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        let filename = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Unknown")
+            .to_string();
+
+        // Skip standalone Nintendo Switch DLC / Update packages (keep base & Base+Update dumps)
+        if matches!(emu.id.as_str(), "switch" | "switch_eden")
+            && is_switch_addon_or_update(&rel_path, &filename)
+        {
+            continue;
+        }
+
+        let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        rom_files.push(DiscoveredRomFile {
+            path,
+            rel_path,
+            filename,
+            file_size,
+        });
+    }
+
+    Some((emu.id.clone(), rom_files))
+}
+
+/// Scans ONLY the `<console>/games/` directories that currently exist inside `workspace`,
+/// scanning independent consoles in parallel via `std::thread::scope`.
 /// Preserves existing metadata, manual edits, covers, favorites, and play stats.
 pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanResult, String> {
     let existing_cache = load_library_cache(workspace)?;
@@ -168,131 +298,42 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
         .map(|g| (g.id.clone(), g))
         .collect();
 
+    // Scan each existing console directory concurrently, preserving catalog order on join
+    let console_results: Vec<Option<(String, Vec<DiscoveredRomFile>)>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = catalog
+                .emulators
+                .iter()
+                .map(|emu| scope.spawn(move || scan_single_console_files(workspace, emu)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().ok().flatten())
+                .collect()
+        });
+
     let mut discovered_games: Vec<GameEntry> = Vec::new();
     let mut discovered_ids: HashSet<String> = HashSet::new();
     let mut scanned_consoles: Vec<String> = Vec::new();
     let mut added_count: usize = 0;
 
-    for emu in &catalog.emulators {
-        let games_dir = console_games_dir(workspace, &emu.id);
-        if !games_dir.is_dir() {
-            continue;
-        }
-        scanned_consoles.push(emu.id.clone());
+    for result in console_results.into_iter().flatten() {
+        let (console_id, rom_files) = result;
+        scanned_consoles.push(console_id.clone());
 
-        let allowed_exts: HashSet<String> = emu
-            .rom_extensions
-            .iter()
-            .map(|ext| ext.to_lowercase())
-            .collect();
-
-        // Collect all candidate files in this console's games directory
-        // For Switch, skip descending into mod/romfs/DLC/Update folders to avoid scanning thousands of asset files
-        let mut all_files: Vec<PathBuf> = Vec::new();
-        for entry in WalkDir::new(&games_dir)
-            .max_depth(3)
-            .into_iter()
-            .filter_entry(|e| {
-                if e.depth() == 0 || !e.file_type().is_dir() {
-                    return true;
-                }
-                if matches!(emu.id.as_str(), "switch" | "switch_eden") {
-                    let name = e.file_name().to_string_lossy().to_lowercase();
-                    if matches!(
-                        name.as_str(),
-                        "dlc"
-                            | "dlcs"
-                            | "update"
-                            | "updates"
-                            | "upd"
-                            | "patch"
-                            | "patches"
-                            | "addons"
-                            | "romfs"
-                            | "exefs"
-                            | "mod"
-                            | "mods"
-                            | "cheats"
-                            | "atmosphere"
-                            | "contents"
-                    ) || name.contains("tradu")
-                        || name.contains("patch")
-                    {
-                        return false;
-                    }
-                }
-                true
-            })
-            .filter_map(|e| e.ok())
-        {
-            if entry.file_type().is_file() {
-                all_files.push(entry.into_path());
-            }
-        }
-
-        // Track directories that contain .cue or .m3u sheets so raw .bin audio tracks are not duplicated
-        let mut dirs_with_cue_or_m3u: HashSet<PathBuf> = HashSet::new();
-        for path in &all_files {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                let ext_lower = ext.to_lowercase();
-                if ext_lower == "cue" || ext_lower == "m3u" {
-                    if let Some(parent) = path.parent() {
-                        dirs_with_cue_or_m3u.insert(parent.to_path_buf());
-                    }
-                }
-            }
-        }
-
-        for path in all_files {
-            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-                continue;
-            };
-            let ext_lower = ext.to_lowercase();
-            if !allowed_exts.contains(&ext_lower) {
-                continue;
-            }
-
-            // Skip .bin files when a .cue/.m3u exists in the same folder
-            if ext_lower == "bin" {
-                if let Some(parent) = path.parent() {
-                    if dirs_with_cue_or_m3u.contains(parent) {
-                        continue;
-                    }
-                }
-            }
-
-            let rel_path = path
-                .strip_prefix(workspace)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-
-            let filename = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Unknown")
-                .to_string();
-
-            // Skip standalone Nintendo Switch DLC / Update packages (keep base & Base+Update dumps)
-            if matches!(emu.id.as_str(), "switch" | "switch_eden")
-                && is_switch_addon_or_update(&rel_path, &filename)
-            {
-                continue;
-            }
-
-            let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let game_id = compute_game_id(&emu.id, &rel_path);
-            let clean_title = clean_rom_name(&filename);
+        for rom in rom_files {
+            let game_id = compute_game_id(&console_id, &rom.rel_path);
+            let clean_title = clean_rom_name(&rom.filename);
 
             if !discovered_ids.insert(game_id.clone()) {
                 continue;
             }
 
             if let Some(mut existing) = existing_by_id.remove(&game_id) {
-                existing.rom_rel_path = rel_path;
-                existing.rom_full_path = path.to_string_lossy().to_string();
-                existing.rom_filename = filename;
-                existing.file_size_bytes = file_size;
+                existing.rom_rel_path = rom.rel_path;
+                existing.rom_full_path = rom.path.to_string_lossy().to_string();
+                existing.rom_filename = rom.filename;
+                existing.file_size_bytes = rom.file_size;
                 let prev_clean = existing.clean_title.clone();
                 existing.clean_title = clean_title.clone();
                 if !existing.custom_edited
@@ -305,11 +346,11 @@ pub fn scan_workspace_games(workspace: &Path, catalog: &Catalog) -> Result<ScanR
                 added_count += 1;
                 discovered_games.push(GameEntry {
                     id: game_id,
-                    console_id: emu.id.clone(),
-                    rom_rel_path: rel_path,
-                    rom_full_path: path.to_string_lossy().to_string(),
-                    rom_filename: filename,
-                    file_size_bytes: file_size,
+                    console_id: console_id.clone(),
+                    rom_rel_path: rom.rel_path,
+                    rom_full_path: rom.path.to_string_lossy().to_string(),
+                    rom_filename: rom.filename,
+                    file_size_bytes: rom.file_size,
                     clean_title: clean_title.clone(),
                     title: clean_title,
                     description: None,
@@ -445,5 +486,45 @@ mod tests {
             clean_rom_name("Super Mario Odyssey - Base + Update v1.3.0.xci"),
             "Super Mario Odyssey"
         );
+    }
+
+    #[test]
+    fn test_scan_workspace_games_parallel_multi_console() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_parallel_scan_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = crate::workspace::create_workspace(&tmp.to_string_lossy()).unwrap();
+        let snes_dir = console_games_dir(&tmp, "snes");
+        let gba_dir = console_games_dir(&tmp, "gba");
+        let sw_dir = console_games_dir(&tmp, "switch");
+        std::fs::create_dir_all(&snes_dir).unwrap();
+        std::fs::create_dir_all(&gba_dir).unwrap();
+        std::fs::create_dir_all(&sw_dir).unwrap();
+        std::fs::write(snes_dir.join("Chrono Trigger (USA).sfc"), b"snes-rom").unwrap();
+        std::fs::write(gba_dir.join("Metroid Fusion (USA).gba"), b"gba-rom").unwrap();
+        std::fs::write(
+            sw_dir.join("Zelda Tears - Base [v0].xci"),
+            b"switch-base-rom",
+        )
+        .unwrap();
+        std::fs::write(sw_dir.join("Zelda Tears - Update v1.2.1.nsp"), b"upd").unwrap();
+
+        let catalog = crate::catalog::load_embedded_catalog().unwrap();
+        let first = scan_workspace_games(&tmp, &catalog).unwrap();
+        assert_eq!(first.total_games, 3);
+        assert_eq!(first.added, 3);
+        assert_eq!(first.removed, 0);
+        assert!(first.scanned_consoles.contains(&"snes".to_string()));
+        assert!(first.scanned_consoles.contains(&"gba".to_string()));
+        assert!(first.scanned_consoles.contains(&"switch".to_string()));
+
+        // Re-scan preserves existing entries without re-adding
+        let second = scan_workspace_games(&tmp, &catalog).unwrap();
+        assert_eq!(second.total_games, 3);
+        assert_eq!(second.added, 0);
+        assert_eq!(second.removed, 0);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
