@@ -47,6 +47,32 @@ impl ActiveWorkspace {
     }
 }
 
+fn normalize_workspace_key(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    resolved
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+fn resolve_active_workspace(
+    active_ws: &ActiveWorkspace,
+    requested: &str,
+) -> Result<PathBuf, String> {
+    let active = active_ws
+        .get()
+        .ok_or_else(|| "Nenhum workspace ativo selecionado.".to_string())?;
+    let trimmed = requested.trim();
+    if trimmed.is_empty()
+        || normalize_workspace_key(&active) != normalize_workspace_key(Path::new(trimmed))
+    {
+        return Err("Caminho de workspace não corresponde ao workspace ativo.".to_string());
+    }
+    Ok(active)
+}
+
 fn validate_external_http_url(raw: &str) -> AppResult<String> {
     let trimmed = raw.trim();
     let parsed = url::Url::parse(trimmed).map_err(|_| AppError::InvalidUrl)?;
@@ -83,10 +109,10 @@ fn validate_workspace(
     active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
 ) -> AppResult<WorkspaceStatus> {
-    let ws = PathBuf::from(&workspace_path);
-    allow_workspace_covers(&app, &ws);
     let res = workspace::validate_workspace(&workspace_path)?;
     if res.valid {
+        let ws = PathBuf::from(&workspace_path);
+        allow_workspace_covers(&app, &ws);
         active_ws.set(ws);
     }
     Ok(res)
@@ -99,9 +125,9 @@ fn create_workspace(
     workspace_path: String,
 ) -> AppResult<WorkspaceStatus> {
     let res = workspace::create_workspace(&workspace_path)?;
-    let ws = PathBuf::from(&workspace_path);
-    allow_workspace_covers(&app, &ws);
     if res.valid {
+        let ws = PathBuf::from(&workspace_path);
+        allow_workspace_covers(&app, &ws);
         active_ws.set(ws);
     }
     Ok(res)
@@ -114,9 +140,9 @@ fn load_workspace(
     workspace_path: String,
 ) -> AppResult<WorkspaceStatus> {
     let res = workspace::load_workspace(&workspace_path)?;
-    let ws = PathBuf::from(&workspace_path);
-    allow_workspace_covers(&app, &ws);
     if res.valid {
+        let ws = PathBuf::from(&workspace_path);
+        allow_workspace_covers(&app, &ws);
         active_ws.set(ws);
     }
     Ok(res)
@@ -129,10 +155,11 @@ async fn get_catalog(catalog_url: Option<String>) -> Result<Catalog, String> {
 
 #[tauri::command]
 async fn get_emulators_status(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     catalog_url: Option<String>,
 ) -> Result<Vec<EmulatorStatus>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let manifest = workspace::load_manifest(&ws).ok();
     let cache = workspace::load_library_cache(&ws).ok();
@@ -195,12 +222,13 @@ async fn get_emulators_status(
 
 #[tauri::command]
 async fn check_emulator_update(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     emulator_id: String,
     catalog_url: Option<String>,
     github_token: Option<String>,
 ) -> Result<ReleaseCheckResult, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &emulator_id)?;
     let installed_ver = workspace::load_manifest(&ws).ok().and_then(|m| {
@@ -218,12 +246,13 @@ async fn check_emulator_update(
 #[tauri::command]
 async fn install_emulator(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     emulator_id: String,
     catalog_url: Option<String>,
     github_token: Option<String>,
 ) -> Result<InstalledEmulatorInfo, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &emulator_id)?;
     downloader::install_or_update_emulator(&app, &ws, entry, github_token.as_deref()).await
@@ -231,11 +260,13 @@ async fn install_emulator(
 
 #[tauri::command]
 async fn uninstall_emulator(
+    active_ws: State<'_, ActiveWorkspace>,
     embed_mgr: State<'_, EmbedManager>,
     workspace_path: String,
     emulator_id: String,
 ) -> Result<(), String> {
     workspace::validate_console_id(&emulator_id)?;
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     if let Some(session) = embed_mgr.get_active_session() {
         if session.console_id == emulator_id {
             return Err(
@@ -243,16 +274,19 @@ async fn uninstall_emulator(
             );
         }
     }
-    let ws = PathBuf::from(&workspace_path);
     tokio::task::spawn_blocking(move || downloader::uninstall_emulator(&ws, &emulator_id))
         .await
         .map_err(|e| format!("Erro interno ao desinstalar emulador: {}", e))?
 }
 
 #[tauri::command]
-fn reconfigure_saves(workspace_path: String, emulator_id: String) -> Result<(), String> {
+fn reconfigure_saves(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+    emulator_id: String,
+) -> Result<(), String> {
     workspace::validate_console_id(&emulator_id)?;
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     if retroarch::core_for_console(&emulator_id).is_some() {
         if retroarch::retroarch_exe_path(&ws).is_none()
             || retroarch::core_dll_path(&ws, &emulator_id).is_none()
@@ -273,8 +307,12 @@ fn reconfigure_saves(workspace_path: String, emulator_id: String) -> Result<(), 
 }
 
 #[tauri::command]
-fn get_cached_games(app: AppHandle, workspace_path: String) -> Result<Vec<GameEntry>, String> {
-    let ws = PathBuf::from(&workspace_path);
+fn get_cached_games(
+    app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<Vec<GameEntry>, String> {
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     let cache = workspace::load_library_cache(&ws)?;
     Ok(cache.games)
@@ -283,10 +321,11 @@ fn get_cached_games(app: AppHandle, workspace_path: String) -> Result<Vec<GameEn
 #[tauri::command]
 async fn scan_games(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     catalog_url: Option<String>,
 ) -> Result<ScanResult, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     tokio::task::spawn_blocking(move || scanner::scan_workspace_games(&ws, &cat))
@@ -298,6 +337,7 @@ async fn scan_games(
 #[allow(clippy::too_many_arguments)]
 async fn launch_game(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     embed_mgr: State<'_, EmbedManager>,
     workspace_path: String,
     game_id: String,
@@ -306,7 +346,7 @@ async fn launch_game(
     embed: Option<bool>,
     top_bar_height: Option<f64>,
 ) -> Result<Option<ActiveGameSession>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &console_id)?.clone();
     let ws_spawn = ws.clone();
@@ -391,17 +431,19 @@ async fn save_and_stop_embedded_game(
 
 #[tauri::command]
 fn get_game_save_info(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     console_id: String,
     rom_filename: String,
 ) -> Result<GameSaveInfo, String> {
     workspace::validate_console_id(&console_id)?;
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     Ok(saves::get_game_save_info(&ws, &console_id, &rom_filename))
 }
 
 #[tauri::command]
 fn get_game_addons(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     console_id: String,
     game_title: String,
@@ -409,7 +451,7 @@ fn get_game_addons(
     rom_full_path: String,
 ) -> Result<GameAddonsReport, String> {
     workspace::validate_console_id(&console_id)?;
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     if console_id == "switch" {
         saves::sync_switch_mods(&ws);
     }
@@ -443,11 +485,12 @@ fn focus_embedded_game(embed_mgr: State<'_, EmbedManager>) -> Result<(), String>
 #[tauri::command]
 async fn fetch_game_metadata(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     game_id: String,
     settings: MetadataSettings,
 ) -> Result<GameEntry, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(Some(&settings.catalog_url)).await?;
     metadata::fetch_metadata_for_game(&ws, &cat, &game_id, &settings).await
@@ -456,11 +499,12 @@ async fn fetch_game_metadata(
 #[tauri::command]
 async fn fetch_all_metadata(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     settings: MetadataSettings,
     only_missing: bool,
 ) -> Result<Vec<GameEntry>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     let cat = catalog::load_catalog(Some(&settings.catalog_url)).await?;
     metadata::fetch_missing_metadata_batch(&app, &ws, &cat, &settings, only_missing).await
@@ -468,21 +512,23 @@ async fn fetch_all_metadata(
 
 #[tauri::command]
 fn update_game_metadata(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     payload: UpdateGamePayload,
 ) -> Result<GameEntry, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     metadata::update_game_manual(&ws, payload)
 }
 
 #[tauri::command]
 fn set_game_cover(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     game_id: String,
     source_image_path: String,
 ) -> Result<GameEntry, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     metadata::set_game_cover_from_local_file(&ws, &game_id, &source_image_path)
 }
@@ -498,28 +544,35 @@ fn poll_controller_state(joystick_index: Option<u32>) -> ControllerLiveState {
 }
 
 #[tauri::command]
-fn get_controller_config(workspace_path: String) -> ControllerConfig {
-    let ws = PathBuf::from(&workspace_path);
+fn get_controller_config(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> ControllerConfig {
+    let Ok(ws) = resolve_active_workspace(&active_ws, &workspace_path) else {
+        return ControllerConfig::default();
+    };
     controls::load_controller_config(&ws)
 }
 
 #[tauri::command]
 fn save_and_apply_controller_config(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     config: ControllerConfig,
 ) -> Result<Vec<String>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     controls::save_controller_config(&ws, &config)?;
     controls::apply_controls_to_all_emulators(&ws, &config)
 }
 
 #[tauri::command]
 async fn open_emulator_gui(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     emulator_id: String,
     catalog_url: Option<String>,
 ) -> Result<(), String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &emulator_id)?;
     let is_retroarch = entry.source_type == "retroarch_core";
@@ -607,11 +660,12 @@ fn open_path_in_explorer(active_ws: State<'_, ActiveWorkspace>, path: String) ->
 
 #[tauri::command]
 async fn get_sunshine_status(
+    active_ws: State<'_, ActiveWorkspace>,
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
     include_network_probes: Option<bool>,
 ) -> Result<SunshineStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let mgr = sunshine_mgr.inner().clone();
     let probes = include_network_probes.unwrap_or(true);
     tokio::task::spawn_blocking(move || {
@@ -624,20 +678,22 @@ async fn get_sunshine_status(
 #[tauri::command]
 async fn install_sunshine(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
     github_token: Option<String>,
 ) -> Result<SunshineStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     sunshine::install_portable_sunshine(&app, &ws, &sunshine_mgr, github_token.as_deref()).await
 }
 
 #[tauri::command]
 async fn start_sunshine(
+    active_ws: State<'_, ActiveWorkspace>,
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
 ) -> Result<SunshineStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let mgr = sunshine_mgr.inner().clone();
     tokio::task::spawn_blocking(move || {
         let settings = sunshine::load_sunshine_settings(&ws);
@@ -650,10 +706,11 @@ async fn start_sunshine(
 
 #[tauri::command]
 async fn stop_sunshine(
+    active_ws: State<'_, ActiveWorkspace>,
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
 ) -> Result<SunshineStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let mgr = sunshine_mgr.inner().clone();
     tokio::task::spawn_blocking(move || {
         let _ = mgr.stop_managed()?;
@@ -665,11 +722,12 @@ async fn stop_sunshine(
 
 #[tauri::command]
 async fn save_sunshine_settings(
+    active_ws: State<'_, ActiveWorkspace>,
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
     settings: SunshineSettings,
 ) -> Result<SunshineStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let mgr = sunshine_mgr.inner().clone();
     tokio::task::spawn_blocking(move || {
         let saved = sunshine::ensure_sunshine_config_files(&ws, &settings)?;
@@ -682,10 +740,11 @@ async fn save_sunshine_settings(
 
 #[tauri::command]
 async fn sync_sunshine_apps(
+    active_ws: State<'_, ActiveWorkspace>,
     sunshine_mgr: State<'_, SunshineManager>,
     workspace_path: String,
 ) -> Result<SunshineStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let mgr = sunshine_mgr.inner().clone();
     tokio::task::spawn_blocking(move || {
         let settings = sunshine::load_sunshine_settings(&ws);
@@ -698,25 +757,31 @@ async fn sync_sunshine_apps(
 
 #[tauri::command]
 async fn pair_sunshine_pin(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     pin: String,
     client_name: Option<String>,
 ) -> Result<String, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     sunshine::pair_moonlight_pin(&ws, &pin, client_name.as_deref()).await
 }
 
 #[tauri::command]
 async fn list_sunshine_clients(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
 ) -> Result<Vec<SunshinePairedClient>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     sunshine::list_paired_clients(&ws).await
 }
 
 #[tauri::command]
-async fn unpair_sunshine_client(workspace_path: String, uuid: String) -> Result<(), String> {
-    let ws = PathBuf::from(&workspace_path);
+async fn unpair_sunshine_client(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+    uuid: String,
+) -> Result<(), String> {
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     sunshine::unpair_moonlight_client(&ws, &uuid).await
 }
 
@@ -726,8 +791,11 @@ async fn install_vigembus(app: AppHandle, github_token: Option<String>) -> Resul
 }
 
 #[tauri::command]
-async fn get_ra_status(workspace_path: String) -> Result<RetroAchievementsStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+async fn get_ra_status(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<RetroAchievementsStatus, String> {
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     tokio::task::spawn_blocking(move || retroachievements::get_ra_status(&ws))
         .await
         .map_err(|e| format!("Erro interno ao consultar RetroAchievements: {}", e))
@@ -736,12 +804,13 @@ async fn get_ra_status(workspace_path: String) -> Result<RetroAchievementsStatus
 #[tauri::command]
 async fn ra_login(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     username: String,
     password: String,
     web_api_key: Option<String>,
 ) -> Result<RetroAchievementsStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     retroachievements::login_retroachievements(&ws, &username, &password, web_api_key.as_deref())
         .await
@@ -749,10 +818,11 @@ async fn ra_login(
 
 #[tauri::command]
 async fn ra_logout(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     clear_emulators: Option<bool>,
 ) -> Result<RetroAchievementsStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let clear = clear_emulators.unwrap_or(true);
     tokio::task::spawn_blocking(move || retroachievements::logout_retroachievements(&ws, clear))
         .await
@@ -761,16 +831,20 @@ async fn ra_logout(
 
 #[tauri::command]
 async fn save_ra_settings(
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     update: RetroAchievementsSettingsUpdate,
 ) -> Result<RetroAchievementsStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     retroachievements::update_ra_settings(&ws, update).await
 }
 
 #[tauri::command]
-async fn apply_ra_to_emulators(workspace_path: String) -> Result<Vec<String>, String> {
-    let ws = PathBuf::from(&workspace_path);
+async fn apply_ra_to_emulators(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<Vec<String>, String> {
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     tokio::task::spawn_blocking(move || {
         let cfg = retroachievements::load_ra_config(&ws);
         retroachievements::apply_ra_to_all_emulators(&ws, &cfg)
@@ -787,9 +861,10 @@ async fn apply_ra_to_emulators(workspace_path: String) -> Result<Vec<String>, St
 #[tauri::command]
 async fn install_portable_retroarch(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
 ) -> Result<RetroArchStatus, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     let cfg = retroachievements::load_ra_config(&ws);
     retroarch::install_portable_retroarch(&app, &ws, &cfg).await
 }
@@ -797,9 +872,10 @@ async fn install_portable_retroarch(
 #[tauri::command]
 async fn get_cached_achievements_summaries(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
 ) -> Result<HashMap<String, GameAchievementsSummary>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     tokio::task::spawn_blocking(move || retroachievements::get_all_cached_summaries(&ws))
         .await
@@ -809,6 +885,7 @@ async fn get_cached_achievements_summaries(
 #[tauri::command]
 async fn sync_all_achievements(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
 ) -> Result<
     (
@@ -817,7 +894,7 @@ async fn sync_all_achievements(
     ),
     String,
 > {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     retroachievements::sync_all_achievements(&ws).await
 }
@@ -825,10 +902,11 @@ async fn sync_all_achievements(
 #[tauri::command]
 async fn get_game_achievements_detail(
     app: AppHandle,
+    active_ws: State<'_, ActiveWorkspace>,
     workspace_path: String,
     game_id: String,
 ) -> Result<Option<GameAchievementsDetail>, String> {
-    let ws = PathBuf::from(&workspace_path);
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
     allow_workspace_covers(&app, &ws);
     retroachievements::get_game_achievements_detail(&ws, &game_id).await
 }
@@ -939,5 +1017,17 @@ mod tests {
         assert!(validate_external_http_url("javascript:alert(1)").is_err());
         assert!(validate_external_http_url("ms-msdt:/id").is_err());
         assert!(validate_external_http_url(r"\\attacker\share\payload.exe").is_err());
+    }
+
+    #[test]
+    fn test_resolve_active_workspace_blocks_mismatched_path() {
+        let state = ActiveWorkspace::default();
+        assert!(resolve_active_workspace(&state, r"D:\Games\ZeroLauncher").is_err());
+
+        state.set(PathBuf::from(r"D:\Games\ZeroLauncher"));
+        assert!(resolve_active_workspace(&state, r"D:\Games\ZeroLauncher").is_ok());
+        assert!(resolve_active_workspace(&state, "d:/games/zerolauncher/").is_ok());
+        assert!(resolve_active_workspace(&state, "").is_err());
+        assert!(resolve_active_workspace(&state, r"C:\Windows\System32").is_err());
     }
 }
