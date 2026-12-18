@@ -792,7 +792,8 @@ mod win32 {
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MapVirtualKeyW, SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD,
-        KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VK_F1, VK_F11, VK_F5, VK_F7, VK_LSHIFT,
+        KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VK_F1, VK_F11, VK_F2, VK_F4, VK_F5, VK_F7,
+        VK_LSHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, DrawMenuBar, EnumWindows, GetClassNameW, GetClientRect,
@@ -1190,7 +1191,12 @@ mod win32 {
 
     pub fn trigger_save_state_hotkey(emu_hwnd: isize, console_id: &str) -> bool {
         match console_id {
-            "snes" | "gamecube" | "gba" => {
+            "snes" | "gba" | "nes" | "nds" | "n64" | "megadrive" => {
+                // RetroArch default Save State hotkey: F2
+                send_hotkey_to_window(emu_hwnd, VK_F2, false);
+                true
+            }
+            "gamecube" => {
                 send_hotkey_to_window(emu_hwnd, VK_F1, true);
                 true
             }
@@ -1204,7 +1210,12 @@ mod win32 {
 
     pub fn trigger_load_state_hotkey(emu_hwnd: isize, console_id: &str) -> bool {
         match console_id {
-            "snes" | "gamecube" | "gba" => {
+            "snes" | "gba" | "nes" | "nds" | "n64" | "megadrive" => {
+                // RetroArch default Load State hotkey: F4
+                send_hotkey_to_window(emu_hwnd, VK_F4, false);
+                true
+            }
+            "gamecube" => {
                 send_hotkey_to_window(emu_hwnd, VK_F1, false);
                 true
             }

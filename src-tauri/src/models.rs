@@ -447,3 +447,179 @@ pub struct SunshineProgressEvent {
     pub percent: f64,
     pub message: String,
 }
+
+// ---------------------------------------------------------------------------
+// RetroAchievements + Portable RetroArch + Local Trophies (PS3 / PS4 / Vita)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroAchievementsConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub web_api_key: String,
+    #[serde(default = "default_true")]
+    pub hardcore_mode: bool,
+    #[serde(default = "default_true")]
+    pub rich_presence: bool,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default)]
+    pub encore_mode: bool,
+    #[serde(default)]
+    pub use_retroarch_for_retro: bool,
+}
+
+impl Default for RetroAchievementsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            username: String::new(),
+            token: String::new(),
+            web_api_key: String::new(),
+            hardcore_mode: true,
+            rich_presence: true,
+            notifications_enabled: true,
+            encore_mode: false,
+            use_retroarch_for_retro: false,
+        }
+    }
+}
+
+/// Safe public settings view sent to the frontend (never exposes connect token or raw API key).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroAchievementsSettingsView {
+    pub enabled: bool,
+    pub username: String,
+    pub has_token: bool,
+    pub has_web_api_key: bool,
+    pub hardcore_mode: bool,
+    pub rich_presence: bool,
+    pub notifications_enabled: bool,
+    pub encore_mode: bool,
+    pub use_retroarch_for_retro: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroAchievementsSettingsUpdate {
+    pub enabled: bool,
+    pub hardcore_mode: bool,
+    pub rich_presence: bool,
+    pub notifications_enabled: bool,
+    pub encore_mode: bool,
+    pub use_retroarch_for_retro: bool,
+    #[serde(default)]
+    pub web_api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RaUserProfile {
+    pub username: String,
+    pub total_points: u64,
+    pub total_softcore_points: u64,
+    pub total_true_points: u64,
+    pub rank: Option<u64>,
+    pub total_ranked: Option<u64>,
+    pub motto: Option<String>,
+    pub member_since: Option<String>,
+    pub avatar_full_path: Option<String>,
+    pub last_synced_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RaEmulatorSupportItem {
+    pub console_id: String,
+    pub console_name: String,
+    pub emulator_name: String,
+    pub mode: String, // "native" | "retroarch" | "local_trophy" | "unsupported"
+    pub installed: bool,
+    pub core_installed: bool,
+    pub configured: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroArchCoreStatus {
+    pub console_id: String,
+    pub console_name: String,
+    pub core_name: String,
+    pub dll_name: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroArchStatus {
+    pub installed: bool,
+    pub executable_path: Option<String>,
+    pub install_dir: String,
+    pub cores: Vec<RetroArchCoreStatus>,
+    pub installed_cores_count: usize,
+    pub total_cores_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroAchievementsStatus {
+    pub connected: bool,
+    pub settings: RetroAchievementsSettingsView,
+    pub profile: Option<RaUserProfile>,
+    pub retroarch: RetroArchStatus,
+    pub emulators: Vec<RaEmulatorSupportItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetroArchProgressEvent {
+    pub phase: String, // "downloading" | "extracting" | "cores" | "configuring" | "completed" | "error"
+    pub current: usize,
+    pub total: usize,
+    pub percent: f64,
+    pub message: String,
+}
+
+/// Unified per-game achievement/trophy summary displayed in GameList and cached locally.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameAchievementsSummary {
+    pub game_id: String,
+    pub provider: String, // "retroachievements" | "local_trophy"
+    pub external_id: Option<String>,
+    pub external_url: Option<String>,
+    pub unlocked_count: u32,
+    pub unlocked_hardcore_count: u32,
+    pub total_count: u32,
+    pub earned_points: u32,
+    pub total_points: u32,
+    pub completion_pct: f32,
+    pub mastered: bool,
+    pub beaten: bool,
+    pub platinum_count: u32,
+    pub gold_count: u32,
+    pub silver_count: u32,
+    pub bronze_count: u32,
+    pub updated_at: String,
+}
+
+/// Individual achievement or PlayStation trophy item displayed inside GameDetailModal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AchievementItem {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub points: u32,
+    pub grade: Option<String>, // "platinum" | "gold" | "silver" | "bronze" | "missable" | "progression" | "win_condition"
+    pub unlocked: bool,
+    pub unlocked_hardcore: bool,
+    pub unlocked_at: Option<String>,
+    pub badge_full_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameAchievementsDetail {
+    pub summary: GameAchievementsSummary,
+    pub rom_hash: Option<String>,
+    pub match_method: String, // "hash" | "title" | "local_files" | "none"
+    pub achievements: Vec<AchievementItem>,
+    pub warning: Option<String>,
+}

@@ -8,12 +8,17 @@ import {
   type ControllerConfig,
   type ControllerLiveState,
   type EmulatorStatus,
+  type GameAchievementsDetail,
+  type GameAchievementsSummary,
   type GameAddonsReport,
   type GameEntry,
   type GameSaveInfo,
   type InstalledEmulatorInfo,
   type MetadataSettings,
   type ReleaseCheckResult,
+  type RetroAchievementsSettingsUpdate,
+  type RetroAchievementsStatus,
+  type RetroArchStatus,
   type ScanResult,
   type SunshinePairedClient,
   type SunshineSettings,
@@ -138,6 +143,9 @@ export const api = {
       catalogUrl: catalogUrl || null,
       githubToken: githubToken || null,
     }),
+
+  uninstallEmulator: (workspacePath: string, emulatorId: string) =>
+    invoke<void>("uninstall_emulator", { workspacePath, emulatorId }),
 
   reconfigureSaves: (workspacePath: string, emulatorId: string) =>
     invoke<void>("reconfigure_saves", { workspacePath, emulatorId }),
@@ -318,6 +326,61 @@ export const api = {
 
   installVigembus: (githubToken?: string) =>
     invoke<string>("install_vigembus", { githubToken: githubToken || null }),
+
+  getRaStatus: (workspacePath: string) =>
+    invoke<RetroAchievementsStatus>("get_ra_status", { workspacePath }),
+
+  raLogin: (
+    workspacePath: string,
+    username: string,
+    password: string,
+    webApiKey?: string
+  ) =>
+    invoke<RetroAchievementsStatus>("ra_login", {
+      workspacePath,
+      username,
+      password,
+      webApiKey: webApiKey || null,
+    }),
+
+  raLogout: (workspacePath: string, clearEmulators = true) =>
+    invoke<RetroAchievementsStatus>("ra_logout", {
+      workspacePath,
+      clearEmulators,
+    }),
+
+  saveRaSettings: (
+    workspacePath: string,
+    update: RetroAchievementsSettingsUpdate
+  ) =>
+    invoke<RetroAchievementsStatus>("save_ra_settings", {
+      workspacePath,
+      update,
+    }),
+
+  applyRaToEmulators: (workspacePath: string) =>
+    invoke<string[]>("apply_ra_to_emulators", { workspacePath }),
+
+  installPortableRetroArch: (workspacePath: string) =>
+    invoke<RetroArchStatus>("install_portable_retroarch", { workspacePath }),
+
+  getCachedAchievementsSummaries: (workspacePath: string) =>
+    invoke<Record<string, GameAchievementsSummary>>(
+      "get_cached_achievements_summaries",
+      { workspacePath }
+    ),
+
+  syncAllAchievements: (workspacePath: string) =>
+    invoke<[RetroAchievementsStatus, Record<string, GameAchievementsSummary>]>(
+      "sync_all_achievements",
+      { workspacePath }
+    ),
+
+  getGameAchievementsDetail: (workspacePath: string, gameId: string) =>
+    invoke<GameAchievementsDetail | null>("get_game_achievements_detail", {
+      workspacePath,
+      gameId,
+    }),
 
   openExternalUrl: (url: string) =>
     invoke<void>("open_external_url", { url }),

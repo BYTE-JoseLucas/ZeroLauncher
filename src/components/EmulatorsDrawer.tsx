@@ -16,6 +16,7 @@ import {
   Search,
   ShieldAlert,
   Star,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react";
@@ -35,6 +36,7 @@ interface EmulatorsDrawerProps {
   downloads: Record<string, DownloadProgressEvent>;
   releaseChecks: Record<string, ReleaseCheckResult>;
   onInstallOrUpdate: (emulatorId: string) => Promise<void>;
+  onUninstall: (emulatorId: string) => Promise<void>;
   onCheckAllUpdates: () => Promise<void>;
   onReconfigureSaves: (emulatorId: string) => Promise<void>;
   onOpenEmulatorGui: (emulatorId: string) => Promise<void>;
@@ -85,6 +87,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
   downloads,
   releaseChecks,
   onInstallOrUpdate,
+  onUninstall,
   onCheckAllUpdates,
   onReconfigureSaves,
   onOpenEmulatorGui,
@@ -94,6 +97,8 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [reconfiguringId, setReconfiguringId] = useState<string | null>(null);
   const [openingGuiId, setOpeningGuiId] = useState<string | null>(null);
+  const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
+  const [uninstallingId, setUninstallingId] = useState<string | null>(null);
   const [tierFilter, setTierFilter] = useState<TierFilter>("all");
   const [brandFilter, setBrandFilter] = useState<BrandFilter>("all");
   const [noBiosOnly, setNoBiosOnly] = useState(false);
@@ -224,6 +229,16 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
       await onOpenEmulatorGui(id);
     } finally {
       setOpeningGuiId(null);
+    }
+  };
+
+  const handleConfirmUninstall = async (id: string) => {
+    setUninstallingId(id);
+    try {
+      await onUninstall(id);
+      setConfirmUninstallId(null);
+    } finally {
+      setUninstallingId(null);
     }
   };
 
@@ -472,6 +487,15 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                           <span className="rounded bg-[#1a1d28] px-1.5 py-0.5 text-[10px] font-medium text-[#f3f4f6]">
                             {emu.entry.console_name}
                           </span>
+
+                          {emu.entry.source_type === "retroarch_core" && (
+                            <span
+                              className="rounded border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300"
+                              title="Core individual via RetroArch portátil — baixa somente este emulador sem precisar do pacote completo"
+                            >
+                              RetroArch Core
+                            </span>
+                          )}
 
                           {tierInfo && (
                             <span
@@ -797,7 +821,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                             variant="ghost"
                             size="sm"
                             className="h-7 px-2 text-[11px] text-[#8b92a8]"
-                            disabled={reconfiguringId === emu.entry.id}
+                            disabled={reconfiguringId === emu.entry.id || uninstallingId === emu.entry.id}
                             onClick={() => handleReconfig(emu.entry.id)}
                             title="Reaplica modo portátil, keys/BIOS e redirecionamento de saves"
                           >
@@ -808,8 +832,79 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                             )}
                             Reparar
                           </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-[11px] text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
+                            disabled={isWorking || uninstallingId === emu.entry.id}
+                            onClick={() =>
+                              setConfirmUninstallId((prev) =>
+                                prev === emu.entry.id ? null : emu.entry.id
+                              )
+                            }
+                            title={`Desinstalar ${emu.entry.name} (mantém ROMs, saves, mods e BIOS)`}
+                          >
+                            {uninstallingId === emu.entry.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" />
+                            )}
+                            Desinstalar
+                          </Button>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {emu.installed && confirmUninstallId === emu.entry.id && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/35 bg-rose-950/30 px-3 py-2.5 text-xs">
+                      <span className="text-rose-200">
+                        {emu.entry.source_type === "retroarch_core" ? (
+                          <>
+                            Desinstalar <strong>{emu.entry.name}</strong>? Apenas
+                            o core{" "}
+                            <code className="rounded bg-rose-950/70 px-1 text-[11px] text-rose-100">
+                              {emu.entry.executable_name}
+                            </code>{" "}
+                            será removido (e a base RetroArch se nenhum outro
+                            core restar). Seus jogos, saves e BIOS serão mantidos.
+                          </>
+                        ) : (
+                          <>
+                            Desinstalar <strong>{emu.entry.name}</strong>? Apenas
+                            os binários em{" "}
+                            <code className="rounded bg-rose-950/70 px-1 text-[11px] text-rose-100">
+                              .emulators/{emu.entry.id}/
+                            </code>{" "}
+                            serão removidos. Seus jogos, saves, mods e BIOS serão
+                            mantidos.
+                          </>
+                        )}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 px-2.5 text-[11px] text-[#f3f4f6]"
+                          disabled={uninstallingId === emu.entry.id}
+                          onClick={() => setConfirmUninstallId(null)}
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="h-7 bg-rose-600 px-2.5 text-[11px] text-white hover:bg-rose-500"
+                          disabled={uninstallingId === emu.entry.id}
+                          onClick={() => handleConfirmUninstall(emu.entry.id)}
+                        >
+                          {uninstallingId === emu.entry.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                          Confirmar
+                        </Button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -824,6 +919,10 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
             Binários isolados em{" "}
             <code className="rounded bg-[#1a1d28] px-1.5 py-0.5 text-[#f3f4f6]">
               .emulators/
+            </code>{" "}
+            e{" "}
+            <code className="rounded bg-[#1a1d28] px-1.5 py-0.5 text-[#f3f4f6]">
+              .tools/retroarch/
             </code>{" "}
             • ROMs e BIOS devem ser fornecidos pelo usuário.
           </span>

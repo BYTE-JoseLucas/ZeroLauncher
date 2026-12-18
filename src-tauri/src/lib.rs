@@ -6,19 +6,24 @@ mod error;
 mod logging;
 mod metadata;
 mod models;
+mod retroachievements;
+mod retroarch;
 mod saves;
 mod scanner;
 mod sunshine;
+mod trophies;
 mod workspace;
 
 use embed::EmbedManager;
 use error::{AppError, AppResult};
 use models::{
     ActiveGameSession, Catalog, ConnectedController, ControllerConfig, ControllerLiveState,
-    EmulatorStatus, GameAddonsReport, GameEntry, GameSaveInfo, InstalledEmulatorInfo,
-    MetadataSettings, ReleaseCheckResult, ScanResult, SunshinePairedClient, SunshineSettings,
-    SunshineStatus, UpdateGamePayload, WorkspaceStatus,
+    EmulatorStatus, GameAchievementsDetail, GameAchievementsSummary, GameAddonsReport, GameEntry,
+    GameSaveInfo, InstalledEmulatorInfo, MetadataSettings, ReleaseCheckResult,
+    RetroAchievementsSettingsUpdate, RetroAchievementsStatus, RetroArchStatus, ScanResult,
+    SunshinePairedClient, SunshineSettings, SunshineStatus, UpdateGamePayload, WorkspaceStatus,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use sunshine::SunshineManager;
@@ -59,8 +64,12 @@ fn system_windows_binary(relative: &str) -> PathBuf {
 }
 
 fn allow_workspace_covers(app: &AppHandle, ws: &Path) {
-    let dir = workspace::covers_dir(ws);
-    let _ = app.asset_protocol_scope().allow_directory(&dir, true);
+    let scope = app.asset_protocol_scope();
+    let _ = scope.allow_directory(workspace::covers_dir(ws), true);
+    let _ = scope.allow_directory(workspace::ra_badges_dir(ws), true);
+    for trophy_dir in trophies::local_trophy_icon_dirs(ws) {
+        let _ = scope.allow_directory(trophy_dir, true);
+    }
 }
 
 #[tauri::command]
@@ -130,8 +139,13 @@ async fn get_emulators_status(
 
     let mut list = Vec::with_capacity(cat.emulators.len());
     for entry in cat.emulators {
-        let emu_dir = workspace::emulators_dir(&ws).join(&entry.id);
-        let exe_path = downloader::find_emulator_executable(&emu_dir, &entry);
+        let exe_path = if entry.source_type == "retroarch_core" {
+            retroarch::retroarch_exe_path(&ws)
+                .and_then(|_| retroarch::core_dll_path(&ws, &entry.id))
+        } else {
+            let emu_dir = workspace::emulators_dir(&ws).join(&entry.id);
+            downloader::find_emulator_executable(&emu_dir, &entry)
+        };
         let manifest_info = manifest
             .as_ref()
             .and_then(|m| m.installed_emulators.get(&entry.id));
@@ -216,9 +230,40 @@ async fn install_emulator(
 }
 
 #[tauri::command]
+async fn uninstall_emulator(
+    embed_mgr: State<'_, EmbedManager>,
+    workspace_path: String,
+    emulator_id: String,
+) -> Result<(), String> {
+    workspace::validate_console_id(&emulator_id)?;
+    if let Some(session) = embed_mgr.get_active_session() {
+        if session.console_id == emulator_id {
+            return Err(
+                "Encerre o jogo em execução antes de desinstalar este emulador.".to_string(),
+            );
+        }
+    }
+    let ws = PathBuf::from(&workspace_path);
+    tokio::task::spawn_blocking(move || downloader::uninstall_emulator(&ws, &emulator_id))
+        .await
+        .map_err(|e| format!("Erro interno ao desinstalar emulador: {}", e))?
+}
+
+#[tauri::command]
 fn reconfigure_saves(workspace_path: String, emulator_id: String) -> Result<(), String> {
     workspace::validate_console_id(&emulator_id)?;
     let ws = PathBuf::from(&workspace_path);
+    if retroarch::core_for_console(&emulator_id).is_some() {
+        if retroarch::retroarch_exe_path(&ws).is_none()
+            || retroarch::core_dll_path(&ws, &emulator_id).is_none()
+        {
+            return Err("Core RetroArch não encontrado. Instale-o primeiro.".to_string());
+        }
+        workspace::ensure_console_directories(&ws, &emulator_id)?;
+        let ra_cfg = retroachievements::load_ra_config(&ws);
+        retroarch::apply_retroarch_config(&ws, &ra_cfg, Some(&emulator_id))?;
+        return Ok(());
+    }
     let emu_dir = workspace::emulators_dir(&ws).join(&emulator_id);
     if !emu_dir.is_dir() {
         return Err("Pasta do emulador não encontrada.".to_string());
@@ -267,7 +312,7 @@ async fn launch_game(
     let ws_spawn = ws.clone();
     let gid_spawn = game_id.clone();
     let entry_spawn = entry.clone();
-    let (child, game) = tokio::task::spawn_blocking(move || {
+    let (child, game, effective_emu_name) = tokio::task::spawn_blocking(move || {
         downloader::launch_game_process(&ws_spawn, &gid_spawn, &entry_spawn)
     })
     .await
@@ -282,7 +327,7 @@ async fn launch_game(
             game.id,
             game.title,
             game.console_id,
-            entry.name,
+            effective_emu_name,
             top_bar_height.unwrap_or(48.0),
         )?;
         Ok(Some(session))
@@ -477,9 +522,18 @@ async fn open_emulator_gui(
     let ws = PathBuf::from(&workspace_path);
     let cat = catalog::load_catalog(catalog_url.as_deref()).await?;
     let entry = catalog::find_emulator_entry(&cat, &emulator_id)?;
+    let is_retroarch = entry.source_type == "retroarch_core";
     let emu_dir = workspace::emulators_dir(&ws).join(&entry.id);
-    let exe_path = downloader::find_emulator_executable(&emu_dir, entry)
-        .ok_or_else(|| format!("Emulador {} não está instalado.", entry.name))?;
+    let exe_path = if is_retroarch {
+        if retroarch::core_dll_path(&ws, &entry.id).is_none() {
+            return Err(format!("Emulador {} não está instalado.", entry.name));
+        }
+        retroarch::retroarch_exe_path(&ws)
+            .ok_or_else(|| format!("Emulador {} não está instalado.", entry.name))?
+    } else {
+        downloader::find_emulator_executable(&emu_dir, entry)
+            .ok_or_else(|| format!("Emulador {} não está instalado.", entry.name))?
+    };
 
     // Sync keys/saves right before opening the emulator GUI (crucial for Ryujinx firmware install)
     let ws_clone = ws.clone();
@@ -487,7 +541,12 @@ async fn open_emulator_gui(
     let emu_name = entry.name.clone();
     tokio::task::spawn_blocking(move || {
         let _ = workspace::ensure_console_directories(&ws_clone, &cid);
-        let _ = saves::configure_emulator_saves(&ws_clone, &cid, &emu_dir);
+        if is_retroarch {
+            let ra_cfg = retroachievements::load_ra_config(&ws_clone);
+            let _ = retroarch::apply_retroarch_config(&ws_clone, &ra_cfg, Some(&cid));
+        } else {
+            let _ = saves::configure_emulator_saves(&ws_clone, &cid, &emu_dir);
+        }
 
         let mut cmd = std::process::Command::new(&exe_path);
         cmd.stdin(std::process::Stdio::null())
@@ -667,6 +726,114 @@ async fn install_vigembus(app: AppHandle, github_token: Option<String>) -> Resul
 }
 
 #[tauri::command]
+async fn get_ra_status(workspace_path: String) -> Result<RetroAchievementsStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    tokio::task::spawn_blocking(move || retroachievements::get_ra_status(&ws))
+        .await
+        .map_err(|e| format!("Erro interno ao consultar RetroAchievements: {}", e))
+}
+
+#[tauri::command]
+async fn ra_login(
+    app: AppHandle,
+    workspace_path: String,
+    username: String,
+    password: String,
+    web_api_key: Option<String>,
+) -> Result<RetroAchievementsStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
+    retroachievements::login_retroachievements(&ws, &username, &password, web_api_key.as_deref())
+        .await
+}
+
+#[tauri::command]
+async fn ra_logout(
+    workspace_path: String,
+    clear_emulators: Option<bool>,
+) -> Result<RetroAchievementsStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    let clear = clear_emulators.unwrap_or(true);
+    tokio::task::spawn_blocking(move || retroachievements::logout_retroachievements(&ws, clear))
+        .await
+        .map_err(|e| format!("Erro interno ao desconectar RetroAchievements: {}", e))?
+}
+
+#[tauri::command]
+async fn save_ra_settings(
+    workspace_path: String,
+    update: RetroAchievementsSettingsUpdate,
+) -> Result<RetroAchievementsStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    retroachievements::update_ra_settings(&ws, update).await
+}
+
+#[tauri::command]
+async fn apply_ra_to_emulators(workspace_path: String) -> Result<Vec<String>, String> {
+    let ws = PathBuf::from(&workspace_path);
+    tokio::task::spawn_blocking(move || {
+        let cfg = retroachievements::load_ra_config(&ws);
+        retroachievements::apply_ra_to_all_emulators(&ws, &cfg)
+    })
+    .await
+    .map_err(|e| {
+        format!(
+            "Erro interno ao aplicar RetroAchievements nos emuladores: {}",
+            e
+        )
+    })?
+}
+
+#[tauri::command]
+async fn install_portable_retroarch(
+    app: AppHandle,
+    workspace_path: String,
+) -> Result<RetroArchStatus, String> {
+    let ws = PathBuf::from(&workspace_path);
+    let cfg = retroachievements::load_ra_config(&ws);
+    retroarch::install_portable_retroarch(&app, &ws, &cfg).await
+}
+
+#[tauri::command]
+async fn get_cached_achievements_summaries(
+    app: AppHandle,
+    workspace_path: String,
+) -> Result<HashMap<String, GameAchievementsSummary>, String> {
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
+    tokio::task::spawn_blocking(move || retroachievements::get_all_cached_summaries(&ws))
+        .await
+        .map_err(|e| format!("Erro interno ao carregar conquistas em cache: {}", e))
+}
+
+#[tauri::command]
+async fn sync_all_achievements(
+    app: AppHandle,
+    workspace_path: String,
+) -> Result<
+    (
+        RetroAchievementsStatus,
+        HashMap<String, GameAchievementsSummary>,
+    ),
+    String,
+> {
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
+    retroachievements::sync_all_achievements(&ws).await
+}
+
+#[tauri::command]
+async fn get_game_achievements_detail(
+    app: AppHandle,
+    workspace_path: String,
+    game_id: String,
+) -> Result<Option<GameAchievementsDetail>, String> {
+    let ws = PathBuf::from(&workspace_path);
+    allow_workspace_covers(&app, &ws);
+    retroachievements::get_game_achievements_detail(&ws, &game_id).await
+}
+
+#[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
     let safe_url = validate_external_http_url(&url)?;
     app.opener()
@@ -710,6 +877,7 @@ pub fn run() {
             get_emulators_status,
             check_emulator_update,
             install_emulator,
+            uninstall_emulator,
             reconfigure_saves,
             get_cached_games,
             scan_games,
@@ -744,6 +912,15 @@ pub fn run() {
             list_sunshine_clients,
             unpair_sunshine_client,
             install_vigembus,
+            get_ra_status,
+            ra_login,
+            ra_logout,
+            save_ra_settings,
+            apply_ra_to_emulators,
+            install_portable_retroarch,
+            get_cached_achievements_summaries,
+            sync_all_achievements,
+            get_game_achievements_detail,
             open_external_url,
         ])
         .run(tauri::generate_context!())

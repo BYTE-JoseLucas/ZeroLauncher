@@ -131,12 +131,28 @@ pub fn sunshine_dir(workspace: &Path) -> PathBuf {
     tools_dir(workspace).join("sunshine")
 }
 
+pub fn retroarch_dir(workspace: &Path) -> PathBuf {
+    tools_dir(workspace).join("retroarch")
+}
+
 pub fn metadata_dir(workspace: &Path) -> PathBuf {
     workspace.join(METADATA_DIR)
 }
 
 pub fn covers_dir(workspace: &Path) -> PathBuf {
     metadata_dir(workspace).join(COVERS_DIR)
+}
+
+pub fn ra_config_path(workspace: &Path) -> PathBuf {
+    metadata_dir(workspace).join("retroachievements.json")
+}
+
+pub fn ra_cache_dir(workspace: &Path) -> PathBuf {
+    metadata_dir(workspace).join("ra-cache")
+}
+
+pub fn ra_badges_dir(workspace: &Path) -> PathBuf {
+    ra_cache_dir(workspace).join("badges")
 }
 
 pub fn cache_path(workspace: &Path) -> PathBuf {

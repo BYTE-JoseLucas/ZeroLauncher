@@ -278,6 +278,31 @@ pub async fn resolve_latest_release(
                 entry.name
             ))
         }
+        "retroarch_core" => {
+            let url = entry
+                .download_url
+                .clone()
+                .ok_or_else(|| format!("URL de download do core {} ausente.", entry.name))?;
+            let filename = sanitize_archive_filename(&url);
+            let version = match client.head(&url).send().await {
+                Ok(resp) if resp.status().is_success() => resp
+                    .headers()
+                    .get(reqwest::header::LAST_MODIFIED)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| chrono::DateTime::parse_from_rfc2822(s).ok())
+                    .map(|dt| dt.format("%Y-%m-%d").to_string())
+                    .unwrap_or_else(|| "libretro-latest".to_string()),
+                _ => entry
+                    .latest_version
+                    .clone()
+                    .unwrap_or_else(|| "libretro-latest".to_string()),
+            };
+            Ok(ResolvedRelease {
+                version,
+                download_url: url,
+                filename,
+            })
+        }
         other => Err(format!("Tipo de fonte não suportado: '{}'", other)),
     }
 }
@@ -477,6 +502,11 @@ pub async fn install_or_update_emulator(
     entry: &EmulatorCatalogEntry,
     github_token: Option<&str>,
 ) -> Result<InstalledEmulatorInfo, String> {
+    if entry.source_type == "retroarch_core" {
+        let ra_cfg = crate::retroachievements::load_ra_config(workspace);
+        return crate::retroarch::install_single_core(app, workspace, entry, &ra_cfg).await;
+    }
+
     emit_progress(
         app,
         &entry.id,
@@ -659,14 +689,14 @@ pub async fn install_or_update_emulator(
     Ok(info)
 }
 
-/// Launches a game via its configured emulator executable and CLI arguments,
-/// records play_count and last_played in library-cache.json, and returns the
-/// spawned child process along with the GameEntry snapshot.
+/// Launches a game via its configured emulator executable (or portable RetroArch when
+/// enabled for retro consoles with RetroAchievements), records play_count and last_played
+/// in library-cache.json, and returns `(child, game_snapshot, effective_emulator_name)`.
 pub fn launch_game_process(
     workspace: &Path,
     game_id: &str,
     entry: &EmulatorCatalogEntry,
-) -> Result<(std::process::Child, crate::models::GameEntry), String> {
+) -> Result<(std::process::Child, crate::models::GameEntry, String), String> {
     let mut cache = load_library_cache(workspace)?;
     let game_idx = cache
         .games
@@ -682,38 +712,64 @@ pub fn launch_game_process(
         ));
     }
 
-    let emu_dir = emulators_dir(workspace).join(&entry.id);
-    let exe_path = find_emulator_executable(&emu_dir, entry).ok_or_else(|| {
-        format!(
-            "Emulador {} não está instalado. Abra o gerenciador de Emuladores para instalá-lo com 1 clique.",
-            entry.name
-        )
-    })?;
-
-    // Ensure saves redirection, portable save sync, and controller configuration are active before launching
     let _ = ensure_console_directories(workspace, &entry.id);
-    let _ = configure_emulator_saves(workspace, &entry.id, &emu_dir);
-    let _ = crate::saves::restore_game_saves_to_emulator(
-        workspace,
-        &entry.id,
-        &cache.games[game_idx].rom_filename,
-    );
-    let ctrl_cfg = crate::controls::load_controller_config(workspace);
-    let detected_ctrls = crate::controls::detect_connected_controllers();
-    let _ = crate::controls::apply_controls_for_emulator(
-        workspace,
-        &entry.id,
-        &emu_dir,
-        &ctrl_cfg,
-        &detected_ctrls,
-    );
+    let ra_cfg = crate::retroachievements::load_ra_config(workspace);
 
-    let rom_str = rom_path.to_string_lossy().to_string();
-    let args: Vec<String> = entry
-        .launch_args
-        .iter()
-        .map(|arg| arg.replace("{rom_path}", &rom_str))
-        .collect();
+    // RetroArch-backed consoles launch directly via portable RetroArch + their individual Libretro core
+    let (exe_path, args, effective_name) = if entry.source_type == "retroarch_core" {
+        let _ = crate::saves::restore_game_saves_to_emulator(
+            workspace,
+            &entry.id,
+            &cache.games[game_idx].rom_filename,
+        );
+        crate::retroarch::resolve_retroarch_launch(workspace, &entry.id, &rom_path, &ra_cfg)
+            .ok_or_else(|| {
+                format!(
+                    "Emulador {} não está instalado. Abra o gerenciador de Emuladores para instalá-lo com 1 clique.",
+                    entry.name
+                )
+            })?
+    } else {
+        let emu_dir = emulators_dir(workspace).join(&entry.id);
+        let exe_path = find_emulator_executable(&emu_dir, entry).ok_or_else(|| {
+            format!(
+                "Emulador {} não está instalado. Abra o gerenciador de Emuladores para instalá-lo com 1 clique.",
+                entry.name
+            )
+        })?;
+
+        // Ensure saves redirection, portable save sync, controller config, and native RA login are active
+        let _ = configure_emulator_saves(workspace, &entry.id, &emu_dir);
+        let _ = crate::saves::restore_game_saves_to_emulator(
+            workspace,
+            &entry.id,
+            &cache.games[game_idx].rom_filename,
+        );
+        let ctrl_cfg = crate::controls::load_controller_config(workspace);
+        let detected_ctrls = crate::controls::detect_connected_controllers();
+        let _ = crate::controls::apply_controls_for_emulator(
+            workspace,
+            &entry.id,
+            &emu_dir,
+            &ctrl_cfg,
+            &detected_ctrls,
+        );
+        if crate::retroachievements::is_native_ra_emulator(&entry.id)
+            && ra_cfg.enabled
+            && !ra_cfg.username.trim().is_empty()
+            && !ra_cfg.token.trim().is_empty()
+        {
+            let _ = crate::retroachievements::apply_ra_to_emulator(workspace, &entry.id, &ra_cfg);
+        }
+
+        let rom_str = rom_path.to_string_lossy().to_string();
+        let args: Vec<String> = entry
+            .launch_args
+            .iter()
+            .map(|arg| arg.replace("{rom_path}", &rom_str))
+            .collect();
+        (exe_path, args, entry.name.clone())
+    };
 
     let mut cmd = Command::new(&exe_path);
     cmd.args(&args)
@@ -726,7 +782,7 @@ pub fn launch_game_process(
 
     let child = cmd
         .spawn()
-        .map_err(|e| format!("Falha ao iniciar {}: {}", entry.name, e))?;
+        .map_err(|e| format!("Falha ao iniciar {}: {}", effective_name, e))?;
 
     // Update play telemetry in cache
     cache.games[game_idx].play_count += 1;
@@ -735,12 +791,141 @@ pub fn launch_game_process(
     cache.updated_at = Utc::now().to_rfc3339();
     save_library_cache(workspace, &cache)?;
 
-    Ok((child, game_snapshot))
+    Ok((child, game_snapshot, effective_name))
+}
+
+/// Safely removes a directory tree without ever traversing into NTFS directory junctions
+/// or symlinks (deleting only the reparse point itself so `<console>/saves/`, `bios/`,
+/// `mods/`, `keys/`, and `firmware/` stay 100% intact).
+fn remove_dir_preserving_junction_targets(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let meta = fs::symlink_metadata(dir)
+        .map_err(|e| format!("Erro ao inspecionar '{}': {}", dir.display(), e))?;
+
+    #[cfg(windows)]
+    {
+        if junction::exists(dir).unwrap_or(false) {
+            let _ = junction::delete(dir);
+            if dir.exists() {
+                let _ = fs::remove_dir(dir);
+            }
+            return Ok(());
+        }
+    }
+
+    if meta.file_type().is_symlink() {
+        let _ = fs::remove_dir(dir).or_else(|_| fs::remove_file(dir));
+        return Ok(());
+    }
+
+    if meta.is_dir() {
+        for entry in fs::read_dir(dir)
+            .map_err(|e| format!("Erro ao ler pasta '{}': {}", dir.display(), e))?
+        {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            let entry_meta = fs::symlink_metadata(&path)
+                .map_err(|e| format!("Erro ao inspecionar '{}': {}", path.display(), e))?;
+            if entry_meta.is_dir() || entry_meta.file_type().is_symlink() {
+                remove_dir_preserving_junction_targets(&path)?;
+            } else {
+                fs::remove_file(&path).map_err(|e| {
+                    format!(
+                        "Não foi possível remover '{}' (verifique se o emulador está fechado): {}",
+                        path.display(),
+                        e
+                    )
+                })?;
+            }
+        }
+        fs::remove_dir(dir).map_err(|e| {
+            format!(
+                "Não foi possível remover pasta '{}' (verifique se o emulador está fechado): {}",
+                dir.display(),
+                e
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Safely uninstalls an emulator by syncing any pending saves back to `<console>/saves/`,
+/// deleting only `.emulators/<emulator_id>/` (never touching games, saves, mods, or BIOS),
+/// and removing its entry from `zerolauncher-library.json`.
+pub fn uninstall_emulator(workspace: &Path, emulator_id: &str) -> Result<(), String> {
+    crate::workspace::validate_console_id(emulator_id)?;
+    let emu_dir = emulators_dir(workspace).join(emulator_id);
+    if !crate::workspace::is_path_within_workspace(workspace, &emu_dir) {
+        return Err("Caminho do emulador fora do workspace.".to_string());
+    }
+
+    if crate::retroarch::core_for_console(emulator_id).is_some() {
+        crate::saves::sync_emulator_saves_after_session(workspace, emulator_id);
+        crate::retroarch::uninstall_single_core(workspace, emulator_id)?;
+    }
+
+    if emu_dir.exists() {
+        // Preserve any unsynced saves before removing the emulator directory
+        crate::saves::sync_emulator_saves_after_session(workspace, emulator_id);
+        remove_dir_preserving_junction_targets(&emu_dir)?;
+    }
+
+    if let Ok(mut manifest) = load_manifest(workspace) {
+        if manifest.installed_emulators.remove(emulator_id).is_some() {
+            manifest.updated_at = Utc::now().to_rfc3339();
+            save_manifest(workspace, &manifest)?;
+        }
+    }
+
+    log::info!("Emulador '{}' desinstalado com sucesso.", emulator_id);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_uninstall_emulator_removes_binaries_and_preserves_saves() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_uninstall_test_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let _ = crate::workspace::create_workspace(&tmp.to_string_lossy()).unwrap();
+        let emu_dir = emulators_dir(&tmp).join("snes");
+        let saves_target = crate::workspace::console_dir(&tmp, "snes").join("saves");
+        fs::create_dir_all(&emu_dir).unwrap();
+        fs::create_dir_all(&saves_target).unwrap();
+        fs::write(emu_dir.join("snes9x-x64.exe"), b"binary").unwrap();
+        fs::write(saves_target.join("mario.srm"), b"save-data").unwrap();
+
+        let mut manifest = load_manifest(&tmp).unwrap();
+        manifest.installed_emulators.insert(
+            "snes".to_string(),
+            InstalledEmulatorInfo {
+                id: "snes".to_string(),
+                version: "1.63".to_string(),
+                installed_at: Utc::now().to_rfc3339(),
+                executable_rel_path: Some(".emulators/snes/snes9x-x64.exe".to_string()),
+                saves_configured: true,
+            },
+        );
+        save_manifest(&tmp, &manifest).unwrap();
+
+        uninstall_emulator(&tmp, "snes").unwrap();
+
+        assert!(!emu_dir.exists());
+        assert_eq!(
+            fs::read(saves_target.join("mario.srm")).unwrap(),
+            b"save-data"
+        );
+        let updated = load_manifest(&tmp).unwrap();
+        assert!(!updated.installed_emulators.contains_key("snes"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn test_sanitize_archive_filename_strips_traversal() {

@@ -121,8 +121,8 @@ describe("GameList", () => {
     expect(rows[1]).toHaveTextContent("Super Metroid");
     expect(rows[1]).toHaveTextContent("1h 30m");
 
-    // Click "Tempo Jogado" header to sort descending by play time
-    fireEvent.click(screen.getByText("Tempo Jogado"));
+    // Click "Atividade" header to sort descending by activity / play time
+    fireEvent.click(screen.getByText("Atividade"));
     const sortedRows = screen.getAllByRole("row").slice(1);
     expect(sortedRows[0]).toHaveTextContent("Super Metroid");
 
@@ -168,5 +168,83 @@ describe("GameList", () => {
     const renderedCards = container.querySelectorAll("tr[data-game-card='true']");
     expect(renderedCards.length).toBeGreaterThan(0);
     expect(renderedCards.length).toBeLessThan(100);
+  });
+
+  it("renders and sorts by the Achievements / Local Trophies column", () => {
+    const games = [
+      makeGame({ id: "g1", title: "Chrono Trigger" }),
+      makeGame({ id: "g2", title: "Super Metroid" }),
+    ];
+
+    render(
+      <GameList
+        games={games}
+        totalGamesInLibrary={2}
+        selectedConsole="all"
+        searchQuery=""
+        onlyFavorites={false}
+        onToggleOnlyFavorites={vi.fn()}
+        emulators={[snesEmulator]}
+        achievementsByGameId={{
+          g1: {
+            game_id: "g1",
+            provider: "retroachievements",
+            external_id: "319",
+            external_url: "https://retroachievements.org/game/319",
+            unlocked_count: 5,
+            unlocked_hardcore_count: 5,
+            total_count: 50,
+            earned_points: 40,
+            total_points: 500,
+            completion_pct: 10,
+            mastered: false,
+            beaten: false,
+            platinum_count: 0,
+            gold_count: 0,
+            silver_count: 0,
+            bronze_count: 0,
+            updated_at: "2026-12-18T00:00:00Z",
+          },
+          g2: {
+            game_id: "g2",
+            provider: "retroachievements",
+            external_id: "446",
+            external_url: "https://retroachievements.org/game/446",
+            unlocked_count: 40,
+            unlocked_hardcore_count: 40,
+            total_count: 40,
+            earned_points: 400,
+            total_points: 400,
+            completion_pct: 100,
+            mastered: true,
+            beaten: true,
+            platinum_count: 0,
+            gold_count: 0,
+            silver_count: 0,
+            bronze_count: 0,
+            updated_at: "2026-12-18T00:00:00Z",
+          },
+        }}
+        coverVersions={{}}
+        density="comfortable"
+        visibleColumns={DEFAULT_VISIBLE_COLUMNS}
+        keyboardNavEnabled={false}
+        onSelectGame={vi.fn()}
+        onViewAddons={vi.fn()}
+        onQuickPlay={vi.fn()}
+        onToggleFavorite={vi.fn()}
+        onOpenEmulators={vi.fn()}
+        onScanGames={vi.fn()}
+        onOpenFolder={vi.fn()}
+        onClearFilters={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("5/50")).toBeInTheDocument();
+    expect(screen.getByText("40/40")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Conquistas"));
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("Super Metroid");
   });
 });

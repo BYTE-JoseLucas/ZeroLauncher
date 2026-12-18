@@ -350,3 +350,122 @@ export interface SunshineProgressEvent {
   percent: number;
   message: string;
 }
+
+export interface RetroAchievementsSettingsView {
+  enabled: boolean;
+  username: string;
+  has_token: boolean;
+  has_web_api_key: boolean;
+  hardcore_mode: boolean;
+  rich_presence: boolean;
+  notifications_enabled: boolean;
+  encore_mode: boolean;
+  use_retroarch_for_retro: boolean;
+}
+
+export interface RetroAchievementsSettingsUpdate {
+  enabled: boolean;
+  hardcore_mode: boolean;
+  rich_presence: boolean;
+  notifications_enabled: boolean;
+  encore_mode: boolean;
+  use_retroarch_for_retro: boolean;
+  web_api_key?: string | null;
+}
+
+export interface RaUserProfile {
+  username: string;
+  total_points: number;
+  total_softcore_points: number;
+  total_true_points: number;
+  rank: number | null;
+  total_ranked: number | null;
+  motto: string | null;
+  member_since: string | null;
+  avatar_full_path: string | null;
+  last_synced_at: string;
+}
+
+export interface RaEmulatorSupportItem {
+  console_id: string;
+  console_name: string;
+  emulator_name: string;
+  mode: "native" | "retroarch" | "local_trophy" | "unsupported" | string;
+  installed: boolean;
+  core_installed: boolean;
+  configured: boolean;
+  note: string;
+}
+
+export interface RetroArchCoreStatus {
+  console_id: string;
+  console_name: string;
+  core_name: string;
+  dll_name: string;
+  installed: boolean;
+}
+
+export interface RetroArchStatus {
+  installed: boolean;
+  executable_path: string | null;
+  install_dir: string;
+  cores: RetroArchCoreStatus[];
+  installed_cores_count: number;
+  total_cores_count: number;
+}
+
+export interface RetroAchievementsStatus {
+  connected: boolean;
+  settings: RetroAchievementsSettingsView;
+  profile: RaUserProfile | null;
+  retroarch: RetroArchStatus;
+  emulators: RaEmulatorSupportItem[];
+}
+
+export interface RetroArchProgressEvent {
+  phase: "downloading" | "extracting" | "cores" | "configuring" | "completed" | "error" | string;
+  current: number;
+  total: number;
+  percent: number;
+  message: string;
+}
+
+export interface GameAchievementsSummary {
+  game_id: string;
+  provider: "retroachievements" | "local_trophy" | string;
+  external_id: string | null;
+  external_url: string | null;
+  unlocked_count: number;
+  unlocked_hardcore_count: number;
+  total_count: number;
+  earned_points: number;
+  total_points: number;
+  completion_pct: number;
+  mastered: boolean;
+  beaten: boolean;
+  platinum_count: number;
+  gold_count: number;
+  silver_count: number;
+  bronze_count: number;
+  updated_at: string;
+}
+
+export interface AchievementItem {
+  id: string;
+  title: string;
+  description: string;
+  points: number;
+  grade: string | null;
+  unlocked: boolean;
+  unlocked_hardcore: boolean;
+  unlocked_at: string | null;
+  badge_full_path: string | null;
+}
+
+export interface GameAchievementsDetail {
+  summary: GameAchievementsSummary;
+  rom_hash: string | null;
+  match_method: string;
+  achievements: AchievementItem[];
+  warning: string | null;
+}

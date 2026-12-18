@@ -16,10 +16,14 @@ import {
   TopBar,
   type ListDensity,
   type OptionalColumnKey,
+  type ViewMode,
   type VisibleColumnsMap,
 } from "@/components/TopBar";
+import { Sidebar } from "@/components/Sidebar";
+import { ContinuePlayingRail } from "@/components/ContinuePlayingRail";
 import { CONSOLE_ORDER } from "@/components/ConsoleIcon";
 import { GameList } from "@/components/GameList";
+import { groupGameVersions } from "@/lib/gameGrouping";
 import {
   EMBEDDED_TOP_BAR_HEIGHT,
   EmbeddedGameBar,
@@ -43,6 +47,11 @@ const ControlsModal = lazy(() =>
 const SunshineModal = lazy(() =>
   import("@/components/SunshineModal").then((m) => ({ default: m.SunshineModal }))
 );
+const RetroAchievementsModal = lazy(() =>
+  import("@/components/RetroAchievementsModal").then((m) => ({
+    default: m.RetroAchievementsModal,
+  }))
+);
 import { useGamepadNavigation } from "@/hooks/useGamepadNavigation";
 import {
   api,
@@ -59,11 +68,13 @@ import {
   type ControllerConfig,
   type DownloadProgressEvent,
   type EmulatorStatus,
+  type GameAchievementsSummary,
   type GameEntry,
   type GameSessionEvent,
   type MetadataProgressEvent,
   type MetadataSettings,
   type ReleaseCheckResult,
+  type RetroAchievementsStatus,
   type SunshineStatus,
   type UpdateGamePayload,
 } from "@/types";
@@ -89,6 +100,14 @@ export const App: React.FC = () => {
   const [selectedConsole, setSelectedConsole] = useState<ConsoleFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    try {
+      const saved = window.localStorage.getItem("zl_view_mode");
+      return saved === "grid" ? "grid" : "list";
+    } catch {
+      return "list";
+    }
+  });
   const [density, setDensity] = useState<ListDensity>(() => {
     try {
       const saved = window.localStorage.getItem("zl_list_density");
@@ -116,9 +135,14 @@ export const App: React.FC = () => {
   const [isScrapingAll, setIsScrapingAll] = useState(false);
   const [emulatorsOpen, setEmulatorsOpen] = useState(false);
   const [streamingOpen, setStreamingOpen] = useState(false);
+  const [raOpen, setRaOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sunshineStatus, setSunshineStatus] = useState<SunshineStatus | null>(null);
+  const [raStatus, setRaStatus] = useState<RetroAchievementsStatus | null>(null);
+  const [achievementsByGameId, setAchievementsByGameId] = useState<
+    Record<string, GameAchievementsSummary>
+  >({});
 
   const [downloads, setDownloads] = useState<Record<string, DownloadProgressEvent>>({});
   const [releaseChecks, setReleaseChecks] = useState<Record<string, ReleaseCheckResult>>({});
@@ -146,15 +170,28 @@ export const App: React.FC = () => {
 
   const refreshLibraryData = useCallback(
     async (wsPath: string, currentSettings: MetadataSettings) => {
-      const [emuList, cachedGames, loadedCtrlCfg, loadedSunshine] = await Promise.all([
+      const [
+        emuList,
+        cachedGames,
+        loadedCtrlCfg,
+        loadedSunshine,
+        loadedRaStatus,
+        loadedAchievements,
+      ] = await Promise.all([
         api.getEmulatorsStatus(wsPath, currentSettings.catalog_url),
         api.getCachedGames(wsPath),
         api.getControllerConfig(wsPath).catch(() => DEFAULT_CONTROLLER_CONFIG),
         api.getSunshineStatus(wsPath, false).catch(() => null),
+        api.getRaStatus(wsPath).catch(() => null),
+        api.getCachedAchievementsSummaries(wsPath).catch(() => ({})),
       ]);
       setEmulators(emuList);
       setGames(cachedGames);
       setControllerConfig(loadedCtrlCfg);
+      if (loadedRaStatus) {
+        setRaStatus(loadedRaStatus);
+      }
+      setAchievementsByGameId(loadedAchievements);
       if (loadedSunshine) {
         setSunshineStatus(loadedSunshine);
         if (
@@ -357,7 +394,7 @@ export const App: React.FC = () => {
       }
     });
 
-    register<string>("game-playtime-updated", () => {
+    register<string>("game-playtime-updated", (updatedGameId) => {
       const ws = workspacePathRef.current;
       if (ws) {
         api
@@ -366,6 +403,23 @@ export const App: React.FC = () => {
           .catch(() => {
             // ignore silent refresh error
           });
+        api
+          .getCachedAchievementsSummaries(ws)
+          .then((summaries) => setAchievementsByGameId(summaries))
+          .catch(() => {});
+        if (updatedGameId) {
+          api
+            .getGameAchievementsDetail(ws, updatedGameId)
+            .then((detail) => {
+              if (detail) {
+                setAchievementsByGameId((prev) => ({
+                  ...prev,
+                  [detail.summary.game_id]: detail.summary,
+                }));
+              }
+            })
+            .catch(() => {});
+        }
       }
     });
 
@@ -384,6 +438,7 @@ export const App: React.FC = () => {
         e.key === "/" &&
         !emulatorsOpen &&
         !streamingOpen &&
+        !raOpen &&
         !controlsOpen &&
         !settingsOpen &&
         !selectedGameId &&
@@ -396,6 +451,7 @@ export const App: React.FC = () => {
         e.key === "Escape" &&
         !emulatorsOpen &&
         !streamingOpen &&
+        !raOpen &&
         !controlsOpen &&
         !settingsOpen &&
         !selectedGameId &&
@@ -407,7 +463,16 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [emulatorsOpen, streamingOpen, controlsOpen, settingsOpen, selectedGameId, searchQuery]);
+  }, [emulatorsOpen, streamingOpen, raOpen, controlsOpen, settingsOpen, selectedGameId, searchQuery]);
+
+  const handleChangeViewMode = useCallback((next: ViewMode) => {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem("zl_view_mode", next);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const handleChangeDensity = useCallback((next: ListDensity) => {
     setDensity(next);
@@ -521,6 +586,30 @@ export const App: React.FC = () => {
         },
       }));
       showToast("error", msg);
+    }
+  };
+
+  const handleUninstallEmulator = async (emulatorId: string) => {
+    if (!workspacePath) return;
+    try {
+      await api.uninstallEmulator(workspacePath, emulatorId);
+      setDownloads((prev) => {
+        const next = { ...prev };
+        delete next[emulatorId];
+        return next;
+      });
+      setReleaseChecks((prev) => {
+        const next = { ...prev };
+        delete next[emulatorId];
+        return next;
+      });
+      await refreshLibraryData(workspacePath, settings);
+      showToast(
+        "success",
+        `Emulador ${emulatorId.toUpperCase()} desinstalado (jogos, saves, mods e BIOS preservados).`
+      );
+    } catch (err) {
+      showToast("error", String(err));
     }
   };
 
@@ -777,13 +866,46 @@ export const App: React.FC = () => {
     }
   };
 
+  const allGroupedGames = useMemo(() => groupGameVersions(games), [games]);
+
   const countsByConsole = useMemo(() => {
-    const counts: Record<string, number> = { all: games.length };
-    for (const g of games) {
-      counts[g.console_id] = (counts[g.console_id] ?? 0) + 1;
+    const counts: Record<string, number> = { all: allGroupedGames.length };
+    for (const grp of allGroupedGames) {
+      const cid = grp.primary.console_id;
+      counts[cid] = (counts[cid] ?? 0) + 1;
     }
     return counts;
-  }, [games]);
+  }, [allGroupedGames]);
+
+  const favoritesGroupedCount = useMemo(
+    () => allGroupedGames.filter((g) => g.anyFavorite).length,
+    [allGroupedGames]
+  );
+
+  const recentGroups = useMemo(() => {
+    return allGroupedGames
+      .filter((g) => g.totalPlayCount > 0 || g.totalPlayTimeSeconds > 0)
+      .sort((a, b) => {
+        const tA = a.latestLastPlayed ? Date.parse(a.latestLastPlayed) || 0 : 0;
+        const tB = b.latestLastPlayed ? Date.parse(b.latestLastPlayed) || 0 : 0;
+        if (tB !== tA) return tB - tA;
+        return b.totalPlayTimeSeconds - a.totalPlayTimeSeconds;
+      })
+      .slice(0, 4);
+  }, [allGroupedGames]);
+
+  const totalLibraryPlayTimeSeconds = useMemo(
+    () => games.reduce((sum, g) => sum + (g.play_time_seconds ?? 0), 0),
+    [games]
+  );
+
+  const selectedGameVersions = useMemo(() => {
+    if (!selectedGameId) return [];
+    const found = allGroupedGames.find((grp) =>
+      grp.versions.some((v) => v.id === selectedGameId)
+    );
+    return found ? found.versions : [];
+  }, [allGroupedGames, selectedGameId]);
 
   const visibleConsoleTabs = useMemo<ConsoleFilter[]>(() => {
     const installedIds = new Set<string>(["all"]);
@@ -898,11 +1020,25 @@ export const App: React.FC = () => {
     [games]
   );
 
+  const missingMetadataLabel = useMemo(() => {
+    if (missingCoversCount > 0 && missingGenresCount > 0) {
+      return `${missingCoversCount} sem capa • ${missingGenresCount} sem gênero`;
+    }
+    if (missingGenresCount > 0) {
+      return `${missingGenresCount} sem gênero`;
+    }
+    if (missingCoversCount > 0) {
+      return `${missingCoversCount} sem capa`;
+    }
+    return null;
+  }, [missingCoversCount, missingGenresCount]);
+
   const hasOpenOverlay =
     Boolean(selectedGame) ||
     Boolean(addonsGameId) ||
     emulatorsOpen ||
     streamingOpen ||
+    raOpen ||
     settingsOpen;
 
   const { gamepadConnected } = useGamepadNavigation({
@@ -980,141 +1116,200 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0b0c10] text-[#f3f4f6]">
-      <TopBar
+    <div className="flex h-screen w-screen overflow-hidden bg-[#0b0c10] text-[#f3f4f6]">
+      {/* Left Navigation Sidebar */}
+      <Sidebar
         workspacePath={workspacePath}
         selectedConsole={selectedConsole}
-        onSelectConsole={setSelectedConsole}
+        onlyFavorites={onlyFavorites}
+        onSelectAll={() => {
+          setSelectedConsole("all");
+          setOnlyFavorites(false);
+        }}
+        onSelectFavorites={() => {
+          setSelectedConsole("all");
+          setOnlyFavorites(true);
+        }}
+        onSelectConsole={(cid) => {
+          setSelectedConsole(cid);
+          setOnlyFavorites(false);
+        }}
         visibleConsoleTabs={visibleConsoleTabs}
         countsByConsole={countsByConsole}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchInputRef={searchInputRef}
-        isScanning={isScanning}
-        onScanGames={handleScanGames}
-        onOpenEmulators={() => setEmulatorsOpen(true)}
-        onOpenStreaming={() => setStreamingOpen(true)}
+        favoritesCount={favoritesGroupedCount}
+        emulators={emulators}
+        raConnected={Boolean(raStatus?.connected)}
         sunshineRunning={Boolean(sunshineStatus?.running)}
+        onOpenRetroAchievements={() => setRaOpen(true)}
+        onOpenStreaming={() => setStreamingOpen(true)}
         onOpenControls={() => setControlsOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
-        installedEmulatorsCount={installedEmulatorsCount}
-        totalEmulatorsCount={emulators.length}
-        activeDownloadCount={activeDownloadCount}
-        density={density}
-        onChangeDensity={handleChangeDensity}
-        visibleColumns={visibleColumns}
-        onToggleColumn={handleToggleColumn}
       />
 
-      {/* Main Scrollable Library Canvas */}
-      <main className="flex flex-1 flex-col overflow-y-auto">
-        {isScrapingAll && scrapeProgress && (
-          <div className="border-b border-[#6d5dfc]/25 bg-[#6d5dfc]/10 px-4 py-2 text-xs text-indigo-200 sm:px-6">
-            <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
-              <span className="flex items-center gap-2 truncate">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6d5dfc]" />
-                Buscando capas e metadados ({scrapeProgress.current}/
-                {scrapeProgress.total}):{" "}
-                <strong>{scrapeProgress.game_title}</strong>
-              </span>
-              <span className="font-mono text-[11px] tabular-nums text-indigo-300">
-                {Math.round(
-                  scrapeProgress.total > 0
-                    ? (scrapeProgress.current / scrapeProgress.total) * 100
-                    : 0
-                )}
-                %
-              </span>
-            </div>
-          </div>
-        )}
+      {/* Right Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <TopBar
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchInputRef={searchInputRef}
+          isScanning={isScanning}
+          onScanGames={handleScanGames}
+          missingMetadataLabel={missingMetadataLabel}
+          onOpenEmulators={() => setEmulatorsOpen(true)}
+          onlyFavorites={onlyFavorites}
+          onToggleOnlyFavorites={() => setOnlyFavorites((v) => !v)}
+          installedEmulatorsCount={installedEmulatorsCount}
+          totalEmulatorsCount={emulators.length}
+          activeDownloadCount={activeDownloadCount}
+          viewMode={viewMode}
+          onChangeViewMode={handleChangeViewMode}
+          density={density}
+          onChangeDensity={handleChangeDensity}
+          visibleColumns={visibleColumns}
+          onToggleColumn={handleToggleColumn}
+        />
 
-        {!isScrapingAll &&
-          (missingCoversCount > 0 || missingGenresCount > 0) &&
-          games.length > 0 && (
-            <div className="border-b border-[#242838] bg-[#13151d]/70 px-4 py-2 text-xs text-[#8b92a8] sm:px-6">
+        {/* Main Scrollable Library Canvas */}
+        <main className="flex flex-1 flex-col overflow-y-auto">
+          {isScrapingAll && scrapeProgress && (
+            <div className="border-b border-[#6d5dfc]/25 bg-[#6d5dfc]/10 px-4 py-2 text-xs text-indigo-200 sm:px-6">
               <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
-                <span className="truncate">
-                  {[
-                    missingCoversCount > 0
-                      ? `${missingCoversCount} ${
-                          missingCoversCount === 1
-                            ? "jogo sem capa"
-                            : "jogos sem capa"
-                        }`
-                      : null,
-                    missingGenresCount > 0
-                      ? `${missingGenresCount} ${
-                          missingGenresCount === 1
-                            ? "jogo sem gênero"
-                            : "jogos sem gênero"
-                        }`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" • ")}
-                  .
+                <span className="flex items-center gap-2 truncate">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6d5dfc]" />
+                  Buscando capas e metadados ({scrapeProgress.current}/
+                  {scrapeProgress.total}):{" "}
+                  <strong>{scrapeProgress.game_title}</strong>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => handleScrapeAllMissing(true)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-3 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-[#6d5dfc]/25 cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#6d5dfc]" />
-                  {missingCoversCount > 0 && missingGenresCount > 0
-                    ? "Buscar capas e gêneros na web"
-                    : missingGenresCount > 0
-                      ? "Buscar gêneros na web"
-                      : "Buscar capas em outras fontes"}
-                </button>
+                <span className="font-mono text-[11px] tabular-nums text-indigo-300">
+                  {Math.round(
+                    scrapeProgress.total > 0
+                      ? (scrapeProgress.current / scrapeProgress.total) * 100
+                      : 0
+                  )}
+                  %
+                </span>
               </div>
             </div>
           )}
 
-        <GameList
-          games={filteredGames}
-          totalGamesInLibrary={games.length}
-          selectedConsole={selectedConsole}
-          searchQuery={searchQuery}
-          onlyFavorites={onlyFavorites}
-          onToggleOnlyFavorites={() => setOnlyFavorites((v) => !v)}
-          emulators={emulators}
-          coverVersions={coverVersions}
-          density={density}
-          visibleColumns={visibleColumns}
-          keyboardNavEnabled={
-            !activeSession &&
-            !emulatorsOpen &&
-            !streamingOpen &&
-            !controlsOpen &&
-            !settingsOpen &&
-            !selectedGameId &&
-            !addonsGameId
-          }
-          gamepadConnected={gamepadConnected}
-          onSelectGame={(g) => setSelectedGameId(g.id)}
-          onViewAddons={(g) => setAddonsGameId(g.id)}
-          onQuickPlay={handleLaunchGame}
-          onToggleFavorite={handleToggleFavorite}
-          onOpenEmulators={() => setEmulatorsOpen(true)}
-          onScanGames={handleScanGames}
-          onOpenFolder={handleOpenFolder}
-          onClearFilters={() => {
-            setSearchQuery("");
-            setOnlyFavorites(false);
-            setSelectedConsole("all");
-          }}
-        />
-      </main>
+          {!isScrapingAll &&
+            (missingCoversCount > 0 || missingGenresCount > 0) &&
+            games.length > 0 && (
+              <div className="border-b border-[#242838] bg-[#13151d]/70 px-4 py-2 text-xs text-[#8b92a8] sm:px-6">
+                <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-4">
+                  <span className="truncate">
+                    {[
+                      missingCoversCount > 0
+                        ? `${missingCoversCount} ${
+                            missingCoversCount === 1
+                              ? "jogo sem capa"
+                              : "jogos sem capa"
+                          }`
+                        : null,
+                      missingGenresCount > 0
+                        ? `${missingGenresCount} ${
+                            missingGenresCount === 1
+                              ? "jogo sem gênero"
+                              : "jogos sem gênero"
+                          }`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" • ")}
+                    .
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleScrapeAllMissing(true)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-3 py-1 text-[11px] font-medium text-indigo-200 transition-colors hover:bg-[#6d5dfc]/25 cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#6d5dfc]" />
+                    {missingCoversCount > 0 && missingGenresCount > 0
+                      ? "Buscar capas e gêneros na web"
+                      : missingGenresCount > 0
+                        ? "Buscar gêneros na web"
+                        : "Buscar capas em outras fontes"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {/* Option 2: Continue Playing Rail on main overview */}
+          {selectedConsole === "all" &&
+            !onlyFavorites &&
+            searchQuery.trim().length === 0 && (
+              <ContinuePlayingRail
+                recentGroups={recentGroups}
+                totalLibraryPlayTimeSeconds={totalLibraryPlayTimeSeconds}
+                achievementsByGameId={achievementsByGameId}
+                coverVersions={coverVersions}
+                onQuickPlay={handleLaunchGame}
+                onSelectGame={(g) => setSelectedGameId(g.id)}
+              />
+            )}
+
+          <GameList
+            games={filteredGames}
+            totalGamesInLibrary={games.length}
+            selectedConsole={selectedConsole}
+            searchQuery={searchQuery}
+            onlyFavorites={onlyFavorites}
+            onToggleOnlyFavorites={() => setOnlyFavorites((v) => !v)}
+            emulators={emulators}
+            achievementsByGameId={achievementsByGameId}
+            coverVersions={coverVersions}
+            viewMode={viewMode}
+            density={density}
+            visibleColumns={visibleColumns}
+            keyboardNavEnabled={
+              !activeSession &&
+              !emulatorsOpen &&
+              !streamingOpen &&
+              !raOpen &&
+              !controlsOpen &&
+              !settingsOpen &&
+              !selectedGameId &&
+              !addonsGameId
+            }
+            gamepadConnected={gamepadConnected}
+            onSelectGame={(g) => setSelectedGameId(g.id)}
+            onViewAddons={(g) => setAddonsGameId(g.id)}
+            onQuickPlay={handleLaunchGame}
+            onToggleFavorite={handleToggleFavorite}
+            onOpenEmulators={() => setEmulatorsOpen(true)}
+            onScanGames={handleScanGames}
+            onOpenFolder={handleOpenFolder}
+            onClearFilters={() => {
+              setSearchQuery("");
+              setOnlyFavorites(false);
+              setSelectedConsole("all");
+            }}
+          />
+        </main>
+      </div>
 
       {/* Modals & Drawers (lazy-loaded on demand to keep initial JS chunk lean) */}
       <Suspense fallback={null}>
         {selectedGame && (
           <GameDetailModal
             game={selectedGame}
+            gameVersions={selectedGameVersions}
+            onSelectVersion={(id) => setSelectedGameId(id)}
             workspacePath={workspacePath}
             emulator={selectedGameEmulator}
             coverVersion={coverVersions[selectedGame.id] ?? 0}
+            raConnected={Boolean(raStatus?.connected)}
+            raHasWebApiKey={Boolean(raStatus?.settings.has_web_api_key)}
+            onOpenRetroAchievements={() => {
+              setSelectedGameId(null);
+              setRaOpen(true);
+            }}
+            onAchievementSummaryUpdated={(summary) =>
+              setAchievementsByGameId((prev) => ({
+                ...prev,
+                [summary.game_id]: summary,
+              }))
+            }
             onClose={() => setSelectedGameId(null)}
             onPlay={handleLaunchGame}
             onOpenEmulators={() => setEmulatorsOpen(true)}
@@ -1148,6 +1343,7 @@ export const App: React.FC = () => {
             downloads={downloads}
             releaseChecks={releaseChecks}
             onInstallOrUpdate={handleInstallEmulator}
+            onUninstall={handleUninstallEmulator}
             onCheckAllUpdates={handleCheckAllUpdates}
             onReconfigureSaves={handleReconfigureSaves}
             onOpenEmulatorGui={handleOpenEmulatorGui}
@@ -1158,6 +1354,28 @@ export const App: React.FC = () => {
               }
             }}
             onOpenFolder={handleOpenFolder}
+          />
+        )}
+
+        {raOpen && (
+          <RetroAchievementsModal
+            open={raOpen}
+            onClose={() => setRaOpen(false)}
+            workspacePath={workspacePath}
+            status={raStatus}
+            downloads={downloads}
+            onInstallEmulator={handleInstallEmulator}
+            onOpenEmulators={() => {
+              setRaOpen(false);
+              setEmulatorsOpen(true);
+            }}
+            onStatusUpdated={(next, summaries) => {
+              setRaStatus(next);
+              if (summaries) {
+                setAchievementsByGameId(summaries);
+              }
+            }}
+            onNotify={showToast}
           />
         )}
 

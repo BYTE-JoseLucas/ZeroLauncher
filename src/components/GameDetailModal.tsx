@@ -2,22 +2,26 @@ import React, { useEffect, useState } from "react";
 import {
   Cpu,
   Edit3,
+  ExternalLink,
   FolderOpen,
   HardDrive,
   ImagePlus,
   KeyRound,
   Loader2,
+  Lock,
   Package,
   Play,
   Puzzle,
   Save,
   Sparkles,
   Star,
+  Trophy,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
+import { formatVersionLabel } from "@/lib/gameGrouping";
 import { api, getCoverImageUrl, pickCoverImageDialog } from "@/services/api";
 import {
   cn,
@@ -29,16 +33,39 @@ import {
 } from "@/lib/utils";
 import type {
   EmulatorStatus,
+  GameAchievementsDetail,
+  GameAchievementsSummary,
   GameEntry,
   GameSaveInfo,
   UpdateGamePayload,
 } from "@/types";
 
+const RA_SUPPORTED_CONSOLES = new Set([
+  "snes",
+  "nes",
+  "gba",
+  "gamecube",
+  "ps1",
+  "ps2",
+  "psp",
+  "nds",
+  "n64",
+  "megadrive",
+  "dreamcast",
+]);
+const LOCAL_TROPHY_CONSOLES = new Set(["ps3", "ps4", "psvita"]);
+
 interface GameDetailModalProps {
   game: GameEntry | null;
+  gameVersions?: GameEntry[];
+  onSelectVersion?: (gameId: string) => void;
   workspacePath: string;
   emulator: EmulatorStatus | null;
   coverVersion: number;
+  raConnected: boolean;
+  raHasWebApiKey: boolean;
+  onOpenRetroAchievements: () => void;
+  onAchievementSummaryUpdated?: (summary: GameAchievementsSummary) => void;
   onClose: () => void;
   onPlay: (game: GameEntry) => Promise<void>;
   onOpenEmulators: () => void;
@@ -59,9 +86,15 @@ const BANNER_GRADIENTS: Record<string, [string, string]> = {
 
 export const GameDetailModal: React.FC<GameDetailModalProps> = ({
   game,
+  gameVersions = [],
+  onSelectVersion,
   workspacePath,
   emulator,
   coverVersion,
+  raConnected,
+  raHasWebApiKey,
+  onOpenRetroAchievements,
+  onAchievementSummaryUpdated,
   onClose,
   onPlay,
   onOpenEmulators,
@@ -82,6 +115,9 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
   >(null);
   const [coverLoadError, setCoverLoadError] = useState(false);
   const [saveInfo, setSaveInfo] = useState<GameSaveInfo | null>(null);
+  const [achDetail, setAchDetail] = useState<GameAchievementsDetail | null>(null);
+  const [achLoading, setAchLoading] = useState(false);
+  const [achFilter, setAchFilter] = useState<"all" | "unlocked" | "locked">("all");
 
   useEffect(() => {
     if (game) {
@@ -100,6 +136,43 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
       setSaveInfo(null);
     }
   }, [game, coverVersion, workspacePath]);
+
+  useEffect(() => {
+    if (!game) {
+      setAchDetail(null);
+      setAchLoading(false);
+      return;
+    }
+    const isLocalTrophy = LOCAL_TROPHY_CONSOLES.has(game.console_id);
+    const isRaConsole = RA_SUPPORTED_CONSOLES.has(game.console_id);
+    if (!isLocalTrophy && !(isRaConsole && raConnected && raHasWebApiKey)) {
+      setAchDetail(null);
+      setAchLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setAchLoading(true);
+    setAchFilter("all");
+    api
+      .getGameAchievementsDetail(workspacePath, game.id)
+      .then((detail) => {
+        if (cancelled) return;
+        setAchDetail(detail);
+        if (detail && onAchievementSummaryUpdated) {
+          onAchievementSummaryUpdated(detail.summary);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAchDetail(null);
+      })
+      .finally(() => {
+        if (!cancelled) setAchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [game, workspacePath, raConnected, raHasWebApiKey, onAchievementSummaryUpdated]);
 
   useEffect(() => {
     if (!game) return;
@@ -310,6 +383,36 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* Version Switcher when 2+ ROM revisions are grouped */}
+              {gameVersions.length > 1 && onSelectVersion && (
+                <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-3">
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-[#8b92a8]">
+                    <span>Versão da ROM ({gameVersions.length} disponíveis)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {gameVersions.map((ver) => {
+                      const active = ver.id === game.id;
+                      return (
+                        <button
+                          key={ver.id}
+                          type="button"
+                          onClick={() => onSelectVersion(ver.id)}
+                          title={ver.rom_filename}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer",
+                            active
+                              ? "border-[#6d5dfc] bg-[#6d5dfc]/20 text-indigo-200"
+                              : "border-[#242838] bg-[#13151d] text-[#8b92a8] hover:border-[#353b52] hover:text-[#f3f4f6]"
+                          )}
+                        >
+                          {formatVersionLabel(ver)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Cover Actions */}
               <div className="grid grid-cols-2 gap-2">
@@ -579,6 +682,204 @@ export const GameDetailModal: React.FC<GameDetailModalProps> = ({
                     <FolderOpen className="h-3 w-3" />
                     Pasta
                   </button>
+                </div>
+              )}
+
+              {/* Achievements / Local Trophies Section */}
+              {(RA_SUPPORTED_CONSOLES.has(game.console_id) ||
+                LOCAL_TROPHY_CONSOLES.has(game.console_id)) && (
+                <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/60 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-[#f3f4f6]">
+                      <Trophy
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          LOCAL_TROPHY_CONSOLES.has(game.console_id)
+                            ? "text-sky-400"
+                            : "text-amber-400"
+                        )}
+                      />
+                      <span>
+                        {LOCAL_TROPHY_CONSOLES.has(game.console_id)
+                          ? "Troféus Locais (Offline)"
+                          : "Conquistas (RetroAchievements)"}
+                      </span>
+                    </div>
+                    {achDetail?.summary.external_url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          api.openExternalUrl(achDetail.summary.external_url!)
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-400 hover:text-amber-300 cursor-pointer"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Ver no site
+                      </button>
+                    )}
+                  </div>
+
+                  {achLoading ? (
+                    <div className="mt-3 flex items-center gap-2 text-xs text-[#8b92a8]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                      <span>Carregando conquistas...</span>
+                    </div>
+                  ) : achDetail ? (
+                    <div className="mt-2.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#f3f4f6] tabular-nums">
+                          {achDetail.summary.unlocked_count}/
+                          {achDetail.summary.total_count} (
+                          {achDetail.summary.completion_pct}%)
+                          {achDetail.summary.total_points > 0 && (
+                            <span className="ml-1.5 font-normal text-[#8b92a8]">
+                              • {achDetail.summary.earned_points}/
+                              {achDetail.summary.total_points} pts
+                            </span>
+                          )}
+                        </span>
+                        <div className="inline-flex rounded-lg border border-[#242838] bg-[#13151d] p-0.5 text-[10px]">
+                          {(
+                            [
+                              { id: "all", label: "Todas" },
+                              { id: "unlocked", label: "Obtidas" },
+                              { id: "locked", label: "Pendentes" },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setAchFilter(tab.id)}
+                              className={cn(
+                                "rounded px-2 py-0.5 font-medium transition-colors cursor-pointer",
+                                achFilter === tab.id
+                                  ? "bg-[#242838] text-[#f3f4f6]"
+                                  : "text-[#8b92a8] hover:text-[#f3f4f6]"
+                              )}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="h-1.5 overflow-hidden rounded-full bg-[#242838]">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            achDetail.summary.provider === "local_trophy"
+                              ? "bg-sky-400"
+                              : "bg-amber-400"
+                          )}
+                          style={{
+                            width: `${Math.min(100, achDetail.summary.completion_pct)}%`,
+                          }}
+                        />
+                      </div>
+
+                      {achDetail.warning && (
+                        <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-200">
+                          {achDetail.warning}
+                        </p>
+                      )}
+
+                      <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                        {achDetail.achievements
+                          .filter((a) =>
+                            achFilter === "all"
+                              ? true
+                              : achFilter === "unlocked"
+                                ? a.unlocked
+                                : !a.unlocked
+                          )
+                          .map((a) => {
+                            const badgeSrc = getCoverImageUrl(a.badge_full_path);
+                            return (
+                              <div
+                                key={a.id}
+                                className={cn(
+                                  "flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-xs",
+                                  a.unlocked
+                                    ? "border-amber-500/25 bg-[#13151d]"
+                                    : "border-[#242838]/70 bg-[#13151d]/50 opacity-75"
+                                )}
+                              >
+                                {badgeSrc ? (
+                                  <img
+                                    src={badgeSrc}
+                                    alt={a.title}
+                                    loading="lazy"
+                                    className={cn(
+                                      "h-9 w-9 shrink-0 rounded-md object-cover",
+                                      !a.unlocked && "grayscale opacity-70"
+                                    )}
+                                  />
+                                ) : (
+                                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#242838] bg-[#0b0c10]">
+                                    {a.unlocked ? (
+                                      <Trophy className="h-4 w-4 text-amber-400" />
+                                    ) : (
+                                      <Lock className="h-3.5 w-3.5 text-[#8b92a8]" />
+                                    )}
+                                  </div>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="truncate font-semibold text-[#f3f4f6]">
+                                      {a.title}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] font-semibold text-amber-300 tabular-nums">
+                                      {a.points} pts
+                                    </span>
+                                  </div>
+                                  {a.description && (
+                                    <p className="mt-0.5 text-[11px] leading-snug text-[#8b92a8]">
+                                      {a.description}
+                                    </p>
+                                  )}
+                                  {a.unlocked && a.unlocked_at && (
+                                    <div className="mt-1 text-[10px] text-emerald-400">
+                                      Desbloqueada em{" "}
+                                      {formatLastPlayed(a.unlocked_at)}
+                                      {a.unlocked_hardcore &&
+                                        achDetail.summary.provider ===
+                                          "retroachievements" &&
+                                        " • Hardcore"}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  ) : LOCAL_TROPHY_CONSOLES.has(game.console_id) ? (
+                    <p className="mt-2 text-[11px] text-[#8b92a8]">
+                      Nenhum arquivo de troféus encontrado ainda para este jogo
+                      no emulador. Inicie o jogo uma vez para gerar os dados de
+                      troféus.
+                    </p>
+                  ) : !raConnected || !raHasWebApiKey ? (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#8b92a8]">
+                        {!raConnected
+                          ? "Conecte sua conta RetroAchievements (opcional) para ver conquistas."
+                          : "Adicione sua Web API Key no menu RetroAchievements para listar conquistas."}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenRetroAchievements}
+                        className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                      >
+                        Configurar RA
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-[11px] text-[#8b92a8]">
+                      Nenhuma correspondência encontrada no catálogo do
+                      RetroAchievements para esta ROM.
+                    </p>
+                  )}
                 </div>
               )}
 
