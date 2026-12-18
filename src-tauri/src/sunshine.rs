@@ -346,17 +346,36 @@ pub fn detect_lan_ip() -> Option<String> {
     Some(ip.to_string())
 }
 
+#[cfg(windows)]
+fn resolve_tailscale_binary() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        candidates.push(PathBuf::from(pf).join("Tailscale").join("tailscale.exe"));
+    } else {
+        candidates.push(PathBuf::from(r"C:\Program Files\Tailscale\tailscale.exe"));
+    }
+    if let Some(pf86) = std::env::var_os("ProgramFiles(x86)") {
+        candidates.push(PathBuf::from(pf86).join("Tailscale").join("tailscale.exe"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("Tailscale").join("tailscale.exe"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 pub fn detect_tailscale_ip() -> Option<String> {
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("tailscale");
-        cmd.args(["ip", "-4"]).creation_flags(CREATE_NO_WINDOW);
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                if let Some(first_line) = String::from_utf8_lossy(&out.stdout).lines().next() {
-                    let trimmed = first_line.trim();
-                    if trimmed.parse::<Ipv4Addr>().is_ok() {
-                        return Some(trimmed.to_string());
+        if let Some(ts_bin) = resolve_tailscale_binary() {
+            let mut cmd = Command::new(&ts_bin);
+            cmd.args(["ip", "-4"]).creation_flags(CREATE_NO_WINDOW);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    if let Some(first_line) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                        let trimmed = first_line.trim();
+                        if trimmed.parse::<Ipv4Addr>().is_ok() {
+                            return Some(trimmed.to_string());
+                        }
                     }
                 }
             }
