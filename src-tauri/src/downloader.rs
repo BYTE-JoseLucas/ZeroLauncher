@@ -358,11 +358,25 @@ fn emit_progress(
     );
 }
 
+const MAX_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
+const MAX_EXTRACT_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+const MAX_ARCHIVE_ENTRIES: usize = 25_000;
+
 fn extract_zip_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
+    use std::io::Read;
+
     let file = File::open(archive_path).map_err(|e| format!("Erro ao abrir arquivo ZIP: {}", e))?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|e| format!("Arquivo ZIP inválido ou corrompido: {}", e))?;
 
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "Arquivo ZIP excedeu o limite máximo de {} arquivos.",
+            MAX_ARCHIVE_ENTRIES
+        ));
+    }
+
+    let mut total_extracted: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -378,34 +392,79 @@ fn extract_zip_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
+            let remaining = MAX_EXTRACT_BYTES.saturating_sub(total_extracted);
+            let mut limited = (&mut entry).take(remaining.saturating_add(1));
             let mut out_file = File::create(&out_path)
                 .map_err(|e| format!("Erro ao extrair '{}': {}", out_path.display(), e))?;
-            std::io::copy(&mut entry, &mut out_file)
+            let copied = std::io::copy(&mut limited, &mut out_file)
                 .map_err(|e| format!("Erro ao copiar '{}': {}", out_path.display(), e))?;
+            if copied > remaining {
+                let _ = fs::remove_file(&out_path);
+                return Err("Arquivo ZIP excedeu o limite de extração permitido.".to_string());
+            }
+            total_extracted = total_extracted.saturating_add(copied);
         }
     }
 
     Ok(())
 }
 
-fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
+fn is_safe_7z_entry(entry_name: &str, dst_root: &Path, dest: &Path) -> bool {
     use std::path::Component;
 
+    if entry_name.is_empty() || entry_name.starts_with('/') || entry_name.starts_with('\\') {
+        return false;
+    }
+    let rel = Path::new(entry_name);
+    let safe = rel
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    safe && dest.starts_with(dst_root)
+}
+
+fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
+    use std::io::Read;
+
     let dst_root = dst_dir.to_path_buf();
+    let mut entry_count: usize = 0;
+    let mut total_extracted: u64 = 0;
+
     sevenz_rust::decompress_file_with_extract_fn(archive_path, dst_dir, |entry, reader, dest| {
         // Protect against Zip-Slip / path traversal inside untrusted .7z archives
-        let rel = Path::new(entry.name());
-        let safe = !rel.as_os_str().is_empty()
-            && rel
-                .components()
-                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
-        if !safe || !dest.starts_with(&dst_root) {
+        if !is_safe_7z_entry(entry.name(), &dst_root, dest) {
             return Err(sevenz_rust::Error::other(format!(
                 "Caminho inseguro no arquivo .7z: '{}'",
                 entry.name()
             )));
         }
-        sevenz_rust::default_entry_extract_fn(entry, reader, dest)
+        entry_count += 1;
+        if entry_count > MAX_ARCHIVE_ENTRIES {
+            return Err(sevenz_rust::Error::other(format!(
+                "Arquivo .7z excedeu o limite máximo de {} itens.",
+                MAX_ARCHIVE_ENTRIES
+            )));
+        }
+        if !entry.is_directory() {
+            let remaining = MAX_EXTRACT_BYTES.saturating_sub(total_extracted);
+            if entry.size() > remaining {
+                return Err(sevenz_rust::Error::other(
+                    "Arquivo .7z excedeu o limite de extração permitido.",
+                ));
+            }
+            let mut limited = reader.take(remaining.saturating_add(1));
+            sevenz_rust::default_entry_extract_fn(entry, &mut limited, dest)?;
+            let written = fs::metadata(dest).map(|m| m.len()).unwrap_or(entry.size());
+            if written > remaining {
+                let _ = fs::remove_file(dest);
+                return Err(sevenz_rust::Error::other(
+                    "Arquivo .7z excedeu o limite de extração permitido.",
+                ));
+            }
+            total_extracted = total_extracted.saturating_add(written);
+            Ok(true)
+        } else {
+            sevenz_rust::default_entry_extract_fn(entry, reader, dest)
+        }
     })
     .map_err(|e| format!("Erro ao extrair arquivo .7z: {}", e))
 }
@@ -518,6 +577,9 @@ pub async fn install_or_update_emulator(
     );
 
     let resolved = resolve_latest_release(entry, github_token).await?;
+    if !resolved.download_url.starts_with("https://") {
+        return Err("URL de download rejeitada: apenas HTTPS é permitido.".to_string());
+    }
 
     emit_progress(
         app,
@@ -545,6 +607,12 @@ pub async fn install_or_update_emulator(
     }
 
     let total_bytes = resp.content_length();
+    if total_bytes.is_some_and(|n| n > MAX_DOWNLOAD_BYTES) {
+        return Err(format!(
+            "Download de {} excedeu o limite máximo permitido (1 GiB).",
+            entry.name
+        ));
+    }
     let temp_root = std::env::temp_dir().join(format!(
         "zerolauncher_install_{}_{}",
         entry.id,
@@ -554,19 +622,33 @@ pub async fn install_or_update_emulator(
 
     let safe_filename = sanitize_archive_filename(&resolved.filename);
     let archive_path = temp_root.join(&safe_filename);
-    let mut out_file = File::create(&archive_path)
-        .map_err(|e| format!("Erro ao criar arquivo temporário: {}", e))?;
+    let mut out_file = File::create(&archive_path).map_err(|e| {
+        let _ = fs::remove_dir_all(&temp_root);
+        format!("Erro ao criar arquivo temporário: {}", e)
+    })?;
 
     let mut downloaded: u64 = 0;
     let mut stream = resp.bytes_stream();
     let mut last_emit = Instant::now();
 
     while let Some(chunk_res) = stream.next().await {
-        let chunk = chunk_res.map_err(|e| format!("Erro durante download: {}", e))?;
-        out_file
-            .write_all(&chunk)
-            .map_err(|e| format!("Erro ao gravar arquivo baixado: {}", e))?;
-        downloaded += chunk.len() as u64;
+        let chunk = chunk_res.map_err(|e| {
+            let _ = fs::remove_dir_all(&temp_root);
+            format!("Erro durante download: {}", e)
+        })?;
+        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        if downloaded > MAX_DOWNLOAD_BYTES {
+            drop(out_file);
+            let _ = fs::remove_dir_all(&temp_root);
+            return Err(format!(
+                "Download de {} excedeu o limite máximo permitido (1 GiB).",
+                entry.name
+            ));
+        }
+        out_file.write_all(&chunk).map_err(|e| {
+            let _ = fs::remove_dir_all(&temp_root);
+            format!("Erro ao gravar arquivo baixado: {}", e)
+        })?;
 
         if last_emit.elapsed() >= Duration::from_millis(80) {
             let pct = match total_bytes {
@@ -611,7 +693,7 @@ pub async fn install_or_update_emulator(
     let archive_clone = archive_path.clone();
     let staging_clone = staging_dir.clone();
 
-    tokio::task::spawn_blocking(move || {
+    let extract_res = tokio::task::spawn_blocking(move || {
         if lower_name.ends_with(".7z") {
             extract_7z_archive(&archive_clone, &staging_clone)
         } else if lower_name.ends_with(".zip") {
@@ -621,7 +703,14 @@ pub async fn install_or_update_emulator(
         }
     })
     .await
-    .map_err(|e| format!("Erro interno na extração: {}", e))??;
+    .map_err(|e| format!("Erro interno na extração: {}", e));
+    match extract_res {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) | Err(e) => {
+            let _ = fs::remove_dir_all(&temp_root);
+            return Err(e);
+        }
+    }
 
     let payload_root = unwrap_single_root_dir(&staging_dir);
     let emu_dir = emulators_dir(workspace).join(&entry.id);
@@ -936,5 +1025,58 @@ mod tests {
         assert_eq!(sanitize_archive_filename("../../../evil.exe"), "evil.exe");
         assert_eq!(sanitize_archive_filename(".."), "emulator.zip");
         assert_eq!(sanitize_archive_filename(""), "emulator.zip");
+    }
+
+    #[test]
+    fn test_is_safe_7z_entry_blocks_leading_slashes_and_traversal() {
+        let root = Path::new(r"D:\PortableApps\ZeroLauncher\.emulators\test");
+        assert!(is_safe_7z_entry(
+            "bin/emu.exe",
+            root,
+            &root.join("bin/emu.exe")
+        ));
+        assert!(!is_safe_7z_entry(
+            "/etc/passwd",
+            root,
+            Path::new("/etc/passwd")
+        ));
+        assert!(!is_safe_7z_entry(
+            r"\Windows\evil.exe",
+            root,
+            Path::new(r"\Windows\evil.exe")
+        ));
+        assert!(!is_safe_7z_entry(
+            "../evil.exe",
+            root,
+            &root.join("../evil.exe")
+        ));
+    }
+
+    #[test]
+    fn test_extract_zip_archive_extracts_safe_entries_and_skips_traversal() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_zip_safe_test_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let zip_path = tmp.join("sample.zip");
+        {
+            let file = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("ok/readme.txt", opts).unwrap();
+            zw.write_all(b"hello").unwrap();
+            zw.start_file("../escape.txt", opts).unwrap();
+            zw.write_all(b"nope").unwrap();
+            zw.finish().unwrap();
+        }
+        let dst = tmp.join("out");
+        extract_zip_archive(&zip_path, &dst).unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.join("ok/readme.txt")).unwrap(),
+            "hello"
+        );
+        assert!(!tmp.join("escape.txt").exists());
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

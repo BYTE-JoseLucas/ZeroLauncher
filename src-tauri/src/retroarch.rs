@@ -372,12 +372,20 @@ fn is_safe_7z_entry(entry_name: &str, dst_root: &Path, dest: &Path) -> bool {
     safe_components && dest.starts_with(dst_root)
 }
 
+const MAX_RETROARCH_DOWNLOAD_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
+const MAX_CORE_ZIP_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
+const MAX_RETROARCH_EXTRACT_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+const MAX_RETROARCH_ARCHIVE_ENTRIES: usize = 40_000;
+
 fn extract_7z_safe(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dst_dir).map_err(|e| e.to_string())?;
     // Do NOT canonicalize `dst_dir` here: on Windows `canonicalize()` adds the `\\?\`
     // verbatim prefix while `sevenz_rust` builds `dest` directly from `dst_dir`,
     // causing `dest.starts_with(&dst_root)` to reject every legitimate archive entry.
     let dst_root = dst_dir.to_path_buf();
+    let mut entry_count: usize = 0;
+    let mut total_extracted: u64 = 0;
+
     sevenz_rust::decompress_file_with_extract_fn(archive_path, dst_dir, |entry, reader, dest| {
         if !is_safe_7z_entry(entry.name(), &dst_root, dest) {
             return Err(sevenz_rust::Error::other(format!(
@@ -385,7 +393,34 @@ fn extract_7z_safe(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
                 entry.name()
             )));
         }
-        sevenz_rust::default_entry_extract_fn(entry, reader, dest)
+        entry_count += 1;
+        if entry_count > MAX_RETROARCH_ARCHIVE_ENTRIES {
+            return Err(sevenz_rust::Error::other(format!(
+                "RetroArch.7z excedeu o limite máximo de {} arquivos.",
+                MAX_RETROARCH_ARCHIVE_ENTRIES
+            )));
+        }
+        if !entry.is_directory() {
+            let remaining = MAX_RETROARCH_EXTRACT_BYTES.saturating_sub(total_extracted);
+            if entry.size() > remaining {
+                return Err(sevenz_rust::Error::other(
+                    "RetroArch.7z excedeu o limite de extração permitido.",
+                ));
+            }
+            let mut limited = reader.take(remaining.saturating_add(1));
+            sevenz_rust::default_entry_extract_fn(entry, &mut limited, dest)?;
+            let written = fs::metadata(dest).map(|m| m.len()).unwrap_or(entry.size());
+            if written > remaining {
+                let _ = fs::remove_file(dest);
+                return Err(sevenz_rust::Error::other(
+                    "RetroArch.7z excedeu o limite de extração permitido.",
+                ));
+            }
+            total_extracted = total_extracted.saturating_add(written);
+            Ok(true)
+        } else {
+            sevenz_rust::default_entry_extract_fn(entry, reader, dest)
+        }
     })
     .map_err(|e| format!("Erro ao extrair RetroArch.7z: {}", e))
 }
@@ -411,8 +446,15 @@ fn extract_core_zip_safe(zip_path: &Path, cores_dir: &Path) -> Result<(), String
         }
         let dest = cores_dir.join(fname);
         let mut out = File::create(&dest).map_err(|e| e.to_string())?;
-        let mut buf = Vec::new();
-        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        let mut buf = Vec::with_capacity((entry.size() as usize).min(MAX_CORE_ZIP_BYTES as usize));
+        (&mut entry)
+            .take(MAX_CORE_ZIP_BYTES.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        if buf.len() as u64 > MAX_CORE_ZIP_BYTES {
+            let _ = fs::remove_file(&dest);
+            return Err("Core do RetroArch excedeu o limite máximo de 64 MiB.".to_string());
+        }
         out.write_all(&buf).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -465,6 +507,10 @@ pub async fn install_portable_retroarch(
         }
 
         let total = resp.content_length();
+        if total.is_some_and(|t| t > MAX_RETROARCH_DOWNLOAD_BYTES) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
+        }
         let archive_path = tmp_dir.join("RetroArch.7z");
         let mut file = File::create(&archive_path).map_err(|e| e.to_string())?;
         let mut downloaded: u64 = 0;
@@ -472,9 +518,17 @@ pub async fn install_portable_retroarch(
         let mut last_emit = std::time::Instant::now();
 
         while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|e| format!("Erro no download do RetroArch: {}", e))?;
+            let bytes = chunk.map_err(|e| {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                format!("Erro no download do RetroArch: {}", e)
+            })?;
+            downloaded = downloaded.saturating_add(bytes.len() as u64);
+            if downloaded > MAX_RETROARCH_DOWNLOAD_BYTES {
+                drop(file);
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
+            }
             file.write_all(&bytes).map_err(|e| e.to_string())?;
-            downloaded += bytes.len() as u64;
             if last_emit.elapsed().as_millis() >= 250 {
                 let pct = total
                     .map(|t| (downloaded as f64 / t as f64) * 55.0)
@@ -558,10 +612,21 @@ pub async fn install_portable_retroarch(
             );
             continue;
         }
+        if resp
+            .content_length()
+            .is_some_and(|n| n > MAX_CORE_ZIP_BYTES)
+        {
+            log::warn!("Core {} excedeu o limite de 64 MiB.", spec.core_name);
+            continue;
+        }
         let bytes = resp
             .bytes()
             .await
             .map_err(|e| format!("Erro ao ler bytes do core {}: {}", spec.core_name, e))?;
+        if bytes.len() as u64 > MAX_CORE_ZIP_BYTES {
+            log::warn!("Core {} excedeu o limite de 64 MiB.", spec.core_name);
+            continue;
+        }
         let zip_path = tmp_dir.join(format!("{}.zip", spec.dll_name));
         fs::write(&zip_path, &bytes).map_err(|e| e.to_string())?;
         let cdir = cores_dir.clone();
@@ -662,6 +727,10 @@ pub async fn install_single_core(
             }
 
             let total = resp.content_length();
+            if total.is_some_and(|t| t > MAX_RETROARCH_DOWNLOAD_BYTES) {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                return Err("RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string());
+            }
             let archive_path = tmp_dir.join("RetroArch.7z");
             let mut file = File::create(&archive_path).map_err(|e| e.to_string())?;
             let mut downloaded: u64 = 0;
@@ -673,8 +742,15 @@ pub async fn install_single_core(
                     let _ = fs::remove_dir_all(&tmp_dir);
                     format!("Erro no download do RetroArch: {}", e)
                 })?;
+                downloaded = downloaded.saturating_add(bytes.len() as u64);
+                if downloaded > MAX_RETROARCH_DOWNLOAD_BYTES {
+                    drop(file);
+                    let _ = fs::remove_dir_all(&tmp_dir);
+                    return Err(
+                        "RetroArch.7z excedeu o limite máximo permitido (1 GiB).".to_string()
+                    );
+                }
                 file.write_all(&bytes).map_err(|e| e.to_string())?;
-                downloaded += bytes.len() as u64;
                 if last_emit.elapsed().as_millis() >= 200 {
                     let pct = total
                         .map(|t| 3.0 + (downloaded as f64 / t as f64) * 52.0)
@@ -766,10 +842,28 @@ pub async fn install_single_core(
         .map(|dt| dt.format("%Y-%m-%d").to_string())
         .unwrap_or_else(|| "libretro-latest".to_string());
 
+    if resp
+        .content_length()
+        .is_some_and(|n| n > MAX_CORE_ZIP_BYTES)
+    {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(format!(
+            "Core {} excedeu o limite máximo de 64 MiB.",
+            spec.core_name
+        ));
+    }
+
     let core_bytes = resp.bytes().await.map_err(|e| {
         let _ = fs::remove_dir_all(&tmp_dir);
         format!("Erro ao ler dados do core {}: {}", spec.core_name, e)
     })?;
+    if core_bytes.len() as u64 > MAX_CORE_ZIP_BYTES {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return Err(format!(
+            "Core {} excedeu o limite máximo de 64 MiB.",
+            spec.core_name
+        ));
+    }
     let zip_path = tmp_dir.join(format!("{}.zip", spec.dll_name));
     fs::write(&zip_path, &core_bytes).map_err(|e| e.to_string())?;
 

@@ -178,8 +178,15 @@ pub fn compute_rcheevos_rom_hash(console_id: &str, rom_path: &Path) -> Option<St
             if name.ends_with(".txt") || name.ends_with(".nfo") || name.ends_with(".png") {
                 continue;
             }
-            let mut buf = Vec::with_capacity(entry.size() as usize);
-            entry.read_to_end(&mut buf).ok()?;
+            let mut buf =
+                Vec::with_capacity((entry.size() as usize).min(MAX_CARTRIDGE_HASH_BYTES as usize));
+            (&mut entry)
+                .take(MAX_CARTRIDGE_HASH_BYTES.saturating_add(1))
+                .read_to_end(&mut buf)
+                .ok()?;
+            if buf.len() as u64 > MAX_CARTRIDGE_HASH_BYTES {
+                continue;
+            }
             return compute_rcheevos_bytes_hash(console_id, &buf);
         }
         return None;
@@ -1461,6 +1468,33 @@ mod tests {
         );
         assert!(validate_ra_media_url("https://evil.example.com/Badge/12345.png").is_err());
         assert!(validate_ra_media_url("http://127.0.0.1/Badge/12345.png").is_err());
+    }
+
+    #[test]
+    fn test_compute_rcheevos_rom_hash_from_zip() {
+        use std::io::Write;
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_ra_zip_hash_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let zip_path = tmp.join("game.zip");
+        let rom_bytes = vec![0x42u8; 1024];
+        {
+            let f = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("readme.txt", opts).unwrap();
+            zw.write_all(b"ignore me").unwrap();
+            zw.start_file("game.sfc", opts).unwrap();
+            zw.write_all(&rom_bytes).unwrap();
+            zw.finish().unwrap();
+        }
+        assert_eq!(
+            compute_rcheevos_rom_hash("snes", &zip_path),
+            Some(md5_hex(&rom_bytes))
+        );
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
