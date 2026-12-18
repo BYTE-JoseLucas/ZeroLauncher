@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-18T03:58:00Z",
+  "updated_at": "2026-12-18T11:59:36Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.239/pcsx2-v2.9.239-windows-x64-Qt.7z",
-      "latest_version": "v2.9.239",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.240/pcsx2-v2.9.240-windows-x64-Qt.7z",
+      "latest_version": "v2.9.240",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
@@ -659,8 +659,8 @@
       "repo": "xemu-project/xemu",
       "api_base": null,
       "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
-      "download_url": "https://github.com/xemu-project/xemu/releases/download/v0.8.141/xemu-0.8.141-windows-x86_64.zip",
-      "latest_version": "v0.8.141",
+      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.141-2-gfdffc507c7-windows-x86_64.zip",
+      "latest_version": "pre-release",
       "executable_name": "xemu.exe",
       "executable_fallbacks": [
         "xemu.exe"
