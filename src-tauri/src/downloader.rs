@@ -12,7 +12,7 @@ use regex::Regex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -423,9 +423,181 @@ fn is_safe_7z_entry(entry_name: &str, dst_root: &Path, dest: &Path) -> bool {
     safe && dest.starts_with(dst_root)
 }
 
-fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
-    use std::io::Read;
+fn is_reserved_windows_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
 
+/// Validates a `.7z` entry path against Zip-Slip and sanitizes each segment so virtual
+/// Windows filesystems such as Google Drive for Desktop (`G:\`) accept names with leading/trailing
+/// spaces, trailing dots, reserved device names, or invalid characters.
+pub(crate) fn sanitize_7z_entry_path(entry_name: &str, dst_root: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    if entry_name.is_empty() || entry_name.starts_with('/') || entry_name.starts_with('\\') {
+        return None;
+    }
+
+    let mut out = dst_root.to_path_buf();
+    let mut pushed_any = false;
+
+    for comp in Path::new(entry_name).components() {
+        match comp {
+            Component::CurDir => continue,
+            Component::Normal(seg) => {
+                let raw = seg.to_string_lossy();
+                let mut clean: String = raw
+                    .chars()
+                    .map(|c| {
+                        if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') || c < '\u{20}' {
+                            '_'
+                        } else {
+                            c
+                        }
+                    })
+                    .collect();
+                clean = clean.trim().trim_end_matches([' ', '.']).to_string();
+                if clean.is_empty() || clean == "." || clean == ".." {
+                    return None;
+                }
+                if is_reserved_windows_name(&clean) {
+                    clean = format!("_{}", clean);
+                }
+                out.push(clean);
+                pushed_any = true;
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+
+    if !pushed_any || !out.starts_with(dst_root) {
+        return None;
+    }
+    Some(out)
+}
+
+fn is_fs_name_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::InvalidInput
+        || matches!(err.raw_os_error(), Some(87 | 123 | 206))
+}
+
+fn is_critical_binary_entry(entry_name: &str) -> bool {
+    let lower = entry_name.to_ascii_lowercase();
+    lower.ends_with(".exe") || lower.ends_with(".dll") || lower.ends_with(".sys")
+}
+
+/// Safely extracts a single `.7z` entry to `safe_dest`, draining solid streams to `io::sink()`
+/// and warning when a non-critical file cannot be created due to Windows/Drive naming limits.
+pub(crate) fn extract_7z_entry_to_path(
+    entry: &sevenz_rust::SevenZArchiveEntry,
+    reader: &mut dyn Read,
+    safe_dest: &Path,
+    remaining_bytes: u64,
+) -> Result<u64, sevenz_rust::Error> {
+    if entry.is_directory() {
+        if !safe_dest.exists() {
+            if let Err(err) = fs::create_dir_all(safe_dest) {
+                if is_fs_name_error(&err) {
+                    log::warn!(
+                        "Ignorando pasta .7z incompatível com o sistema de arquivos: '{}' ({})",
+                        entry.name(),
+                        err
+                    );
+                    return Ok(0);
+                }
+                return Err(sevenz_rust::Error::io(err));
+            }
+        }
+        return Ok(0);
+    }
+
+    if entry.size() > remaining_bytes {
+        return Err(sevenz_rust::Error::other(
+            "Arquivo .7z excedeu o limite de extração permitido.",
+        ));
+    }
+
+    let mut limited = reader.take(remaining_bytes.saturating_add(1));
+
+    if let Some(parent) = safe_dest.parent() {
+        if !parent.exists() {
+            if let Err(err) = fs::create_dir_all(parent) {
+                if is_fs_name_error(&err) && !is_critical_binary_entry(entry.name()) {
+                    let _ = std::io::copy(&mut limited, &mut std::io::sink());
+                    log::warn!(
+                        "Ignorando entrada .7z incompatível com o sistema de arquivos: '{}' ({})",
+                        entry.name(),
+                        err
+                    );
+                    return Ok(0);
+                }
+                return Err(sevenz_rust::Error::io(err));
+            }
+        }
+    }
+
+    let file = match File::create(safe_dest) {
+        Ok(f) => f,
+        Err(err) => {
+            if is_fs_name_error(&err) && !is_critical_binary_entry(entry.name()) {
+                let _ = std::io::copy(&mut limited, &mut std::io::sink());
+                log::warn!(
+                    "Ignorando entrada .7z incompatível com o sistema de arquivos: '{}' ({})",
+                    entry.name(),
+                    err
+                );
+                return Ok(0);
+            }
+            return Err(sevenz_rust::Error::other(format!(
+                "Erro ao criar '{}': {}",
+                safe_dest.display(),
+                err
+            )));
+        }
+    };
+
+    if entry.size() == 0 {
+        return Ok(0);
+    }
+
+    let mut writer = BufWriter::new(file);
+    let written = std::io::copy(&mut limited, &mut writer).map_err(sevenz_rust::Error::io)?;
+    writer.flush().map_err(sevenz_rust::Error::io)?;
+    if written > remaining_bytes {
+        drop(writer);
+        let _ = fs::remove_file(safe_dest);
+        return Err(sevenz_rust::Error::other(
+            "Arquivo .7z excedeu o limite de extração permitido.",
+        ));
+    }
+    Ok(written)
+}
+
+fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
     let dst_root = dst_dir.to_path_buf();
     let mut entry_count: usize = 0;
     let mut total_extracted: u64 = 0;
@@ -438,6 +610,12 @@ fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String>
                 entry.name()
             )));
         }
+        let Some(safe_dest) = sanitize_7z_entry_path(entry.name(), &dst_root) else {
+            return Err(sevenz_rust::Error::other(format!(
+                "Caminho inseguro no arquivo .7z: '{}'",
+                entry.name()
+            )));
+        };
         entry_count += 1;
         if entry_count > MAX_ARCHIVE_ENTRIES {
             return Err(sevenz_rust::Error::other(format!(
@@ -445,27 +623,10 @@ fn extract_7z_archive(archive_path: &Path, dst_dir: &Path) -> Result<(), String>
                 MAX_ARCHIVE_ENTRIES
             )));
         }
-        if !entry.is_directory() {
-            let remaining = MAX_EXTRACT_BYTES.saturating_sub(total_extracted);
-            if entry.size() > remaining {
-                return Err(sevenz_rust::Error::other(
-                    "Arquivo .7z excedeu o limite de extração permitido.",
-                ));
-            }
-            let mut limited = reader.take(remaining.saturating_add(1));
-            sevenz_rust::default_entry_extract_fn(entry, &mut limited, dest)?;
-            let written = fs::metadata(dest).map(|m| m.len()).unwrap_or(entry.size());
-            if written > remaining {
-                let _ = fs::remove_file(dest);
-                return Err(sevenz_rust::Error::other(
-                    "Arquivo .7z excedeu o limite de extração permitido.",
-                ));
-            }
-            total_extracted = total_extracted.saturating_add(written);
-            Ok(true)
-        } else {
-            sevenz_rust::default_entry_extract_fn(entry, reader, dest)
-        }
+        let remaining = MAX_EXTRACT_BYTES.saturating_sub(total_extracted);
+        let written = extract_7z_entry_to_path(entry, reader, &safe_dest, remaining)?;
+        total_extracted = total_extracted.saturating_add(written);
+        Ok(true)
     })
     .map_err(|e| format!("Erro ao extrair arquivo .7z: {}", e))
 }
@@ -1152,5 +1313,37 @@ mod tests {
         assert!(verify_file_sha256(&file_path, "not-a-valid-sha256").is_err());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_sanitize_7z_entry_path_handles_drive_spaces_and_blocks_traversal() {
+        let root = Path::new(r"D:\PortableApps\ZeroLauncher\.tools\retroarch");
+
+        let spaced = sanitize_7z_entry_path(
+            "RetroArch-Win64/autoconfig/dinput/ NES PC Game Pad .cfg",
+            root,
+        )
+        .unwrap();
+        assert!(spaced.starts_with(root));
+        assert_eq!(
+            spaced.file_name().and_then(|n| n.to_str()),
+            Some("NES PC Game Pad .cfg")
+        );
+
+        let bad_chars = sanitize_7z_entry_path("dir/bad:name?.cfg", root).unwrap();
+        assert_eq!(
+            bad_chars.file_name().and_then(|n| n.to_str()),
+            Some("bad_name_.cfg")
+        );
+
+        let reserved = sanitize_7z_entry_path("dir/CON.cfg", root).unwrap();
+        assert_eq!(
+            reserved.file_name().and_then(|n| n.to_str()),
+            Some("_CON.cfg")
+        );
+
+        assert!(sanitize_7z_entry_path("../escape.exe", root).is_none());
+        assert!(sanitize_7z_entry_path("/etc/passwd", root).is_none());
+        assert!(sanitize_7z_entry_path(r"\Windows\evil.exe", root).is_none());
     }
 }

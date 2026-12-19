@@ -393,6 +393,13 @@ fn extract_7z_safe(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
                 entry.name()
             )));
         }
+        let Some(safe_dest) = crate::downloader::sanitize_7z_entry_path(entry.name(), &dst_root)
+        else {
+            return Err(sevenz_rust::Error::other(format!(
+                "Caminho inseguro no arquivo .7z: '{}'",
+                entry.name()
+            )));
+        };
         entry_count += 1;
         if entry_count > MAX_RETROARCH_ARCHIVE_ENTRIES {
             return Err(sevenz_rust::Error::other(format!(
@@ -400,27 +407,11 @@ fn extract_7z_safe(archive_path: &Path, dst_dir: &Path) -> Result<(), String> {
                 MAX_RETROARCH_ARCHIVE_ENTRIES
             )));
         }
-        if !entry.is_directory() {
-            let remaining = MAX_RETROARCH_EXTRACT_BYTES.saturating_sub(total_extracted);
-            if entry.size() > remaining {
-                return Err(sevenz_rust::Error::other(
-                    "RetroArch.7z excedeu o limite de extração permitido.",
-                ));
-            }
-            let mut limited = reader.take(remaining.saturating_add(1));
-            sevenz_rust::default_entry_extract_fn(entry, &mut limited, dest)?;
-            let written = fs::metadata(dest).map(|m| m.len()).unwrap_or(entry.size());
-            if written > remaining {
-                let _ = fs::remove_file(dest);
-                return Err(sevenz_rust::Error::other(
-                    "RetroArch.7z excedeu o limite de extração permitido.",
-                ));
-            }
-            total_extracted = total_extracted.saturating_add(written);
-            Ok(true)
-        } else {
-            sevenz_rust::default_entry_extract_fn(entry, reader, dest)
-        }
+        let remaining = MAX_RETROARCH_EXTRACT_BYTES.saturating_sub(total_extracted);
+        let written =
+            crate::downloader::extract_7z_entry_to_path(entry, reader, &safe_dest, remaining)?;
+        total_extracted = total_extracted.saturating_add(written);
+        Ok(true)
     })
     .map_err(|e| format!("Erro ao extrair RetroArch.7z: {}", e))
 }
