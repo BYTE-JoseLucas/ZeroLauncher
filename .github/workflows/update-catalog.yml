@@ -19,7 +19,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - <<'PY'
-          import json, os, re, urllib.request, datetime
+          import json, os, re, urllib.request, datetime, email.utils
 
           catalog_path = "src-tauri/resources/catalog.json"
           with open(catalog_path, "r", encoding="utf-8") as f:
@@ -61,6 +61,15 @@ jobs:
                               emu["download_url"] = asset["browser_download_url"]
                               emu["latest_version"] = rel.get("tag_name") or rel.get("name")
                               break
+                  elif stype == "retroarch_core":
+                      dl = emu.get("download_url")
+                      if dl and dl.startswith("https://"):
+                          req = urllib.request.Request(dl, headers=headers, method="HEAD")
+                          with urllib.request.urlopen(req, timeout=20) as resp:
+                              lm = resp.headers.get("Last-Modified")
+                              if lm:
+                                  dt = email.utils.parsedate_to_datetime(lm)
+                                  emu["latest_version"] = dt.strftime("%Y-%m-%d")
               except Exception as exc:
                   print(f"Skipping {emu['id']}: {exc}")
 

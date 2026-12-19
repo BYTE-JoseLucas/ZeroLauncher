@@ -61,3 +61,10 @@ jobs:
       - name: Run Rust unit tests
         working-directory: src-tauri
         run: cargo test
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Audit Rust dependencies (RustSec)
+        working-directory: src-tauri
+        run: cargo audit
