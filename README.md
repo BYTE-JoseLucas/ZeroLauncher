@@ -47,7 +47,7 @@ Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLuc
 ## Interface Unificada
 
 <div align="center">
-  <img src="docs/images/screenshot-library.png" alt="ZeroLauncher — Interface da Biblioteca Unificada em Lista" width="100%" />
+  <img src="docs/images/screenshot-library.jpg" alt="ZeroLauncher — Interface da Biblioteca Unificada com Barra Lateral, Continuar Jogando e Conquistas" width="100%" />
 </div>
 
 <br />
