@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useI18n } from "@/i18n";
 import { api, getCoverImageUrl } from "@/services/api";
 import { cn } from "@/lib/utils";
 import type {
@@ -57,6 +58,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
   onStatusUpdated,
   onNotify,
 }) => {
+  const { t } = useI18n();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [webApiKey, setWebApiKey] = useState("");
@@ -235,16 +237,15 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
             </div>
             <div>
               <DialogTitle className="flex items-center gap-2 text-base font-bold text-[#f3f4f6]">
-                <span>Conquistas & Troféus (RetroAchievements)</span>
+                <span>{t("ra.title")}</span>
                 {connected && (
                   <span className="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
-                    Conectado
+                    {t("ra.connectedBadge")}
                   </span>
                 )}
               </DialogTitle>
               <DialogDescription className="text-xs text-[#8b92a8]">
-                Login 100% opcional e à parte. Troféus locais de PS3, PS4 e PS
-                Vita funcionam offline mesmo sem conta.
+                {t("ra.description")}
               </DialogDescription>
             </div>
           </div>
@@ -259,7 +260,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#f3f4f6]">
-                  Conectar conta RetroAchievements (Opcional)
+                  {t("ra.connectTitle")}
                 </h3>
                 <button
                   type="button"
@@ -355,7 +356,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                     ) : (
                       <LogIn className="h-3.5 w-3.5" />
                     )}
-                    Conectar Conta
+                    {t("ra.connectButton")}
                   </Button>
                 </div>
               </div>
@@ -433,7 +434,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    Sincronizar
+                    {t("ra.sync")}
                   </Button>
                   <Button
                     type="button"
@@ -447,7 +448,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                     ) : (
                       <Wrench className="h-3.5 w-3.5" />
                     )}
-                    Aplicar nos Emuladores
+                    {t("ra.applyEmulators")}
                   </Button>
                   <Button
                     type="button"
@@ -458,7 +459,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                     className="text-rose-400 hover:bg-rose-500/10 hover:text-rose-300"
                   >
                     <LogOut className="h-3.5 w-3.5" />
-                    Desconectar
+                    {t("ra.disconnect")}
                   </Button>
                 </div>
               </div>
@@ -466,7 +467,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
               {/* Preferences */}
               <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-4">
                 <h3 className="text-sm font-semibold text-[#f3f4f6]">
-                  Preferências de Conquistas
+                  {t("ra.preferencesTitle")}
                 </h3>
                 <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {[
@@ -555,7 +556,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                     ) : (
                       <CheckCircle2 className="h-3.5 w-3.5" />
                     )}
-                    Salvar Preferências
+                    {t("ra.savePreferences")}
                   </Button>
                 </div>
               </div>
@@ -568,10 +569,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
               <div>
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-[#f3f4f6]">
                   <Sparkles className="h-4 w-4 text-[#6d5dfc]" />
-                  <span>
-                    Cores RetroArch Individuais (SNES, GBA, NES, NDS, N64, Mega
-                    Drive)
-                  </span>
+                  <span>{t("ra.individualCoresTitle")}</span>
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#8b92a8]">
                   Instale apenas os consoles que você quiser — aqui ou direto no{" "}
@@ -595,7 +593,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                 className="shrink-0 border-[#242838] bg-[#13151d] text-xs text-[#f3f4f6] hover:bg-[#1a1d28]"
               >
                 <Wrench className="h-3.5 w-3.5" />
-                Gerenciador de Emuladores
+                {t("emulators.title")}
               </Button>
             </div>
 
@@ -636,7 +634,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                       {core.installed ? (
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                           <CheckCircle2 className="h-3 w-3" />
-                          Instalado
+                          {t("emulators.installedBadge")}
                         </span>
                       ) : (
                         <Button
@@ -654,7 +652,9 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                           ) : (
                             <Download className="h-3 w-3" />
                           )}
-                          {isWorking ? "Instalando..." : "Instalar"}
+                          {isWorking
+                            ? t("emulators.installing")
+                            : t("emulators.install")}
                         </Button>
                       )}
                     </div>
@@ -691,7 +691,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
           <div className="rounded-xl border border-[#242838] bg-[#0b0c10]/70 p-4">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-[#f3f4f6]">
               <Award className="h-4 w-4 text-amber-400" />
-              <span>Cobertura de Conquistas & Troféus (14 de 20 emuladores)</span>
+              <span>{t("ra.coverageTitle")}</span>
             </h3>
 
             <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -724,7 +724,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                           ? "Pronto"
                           : e.installed
                             ? "Sem login"
-                            : "Não inst."}
+                            : t("ra.notInstalledShort")}
                       </span>
                     </li>
                   ))}
@@ -758,8 +758,8 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                         {e.configured
                           ? "Ativo"
                           : e.core_installed
-                            ? "Instalado"
-                            : "Não inst."}
+                            ? t("emulators.installedBadge")
+                            : t("ra.notInstalledShort")}
                       </span>
                     </li>
                   ))}
@@ -789,7 +789,7 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                             : "bg-zinc-800 text-zinc-400"
                         )}
                       >
-                        {e.installed ? "Leitor ativo" : "Não inst."}
+                        {e.installed ? "Leitor ativo" : t("ra.notInstalledShort")}
                       </span>
                     </li>
                   ))}

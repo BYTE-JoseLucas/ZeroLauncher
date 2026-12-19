@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConsoleIcon, getConsoleMeta } from "@/components/ConsoleIcon";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type {
   DownloadProgressEvent,
@@ -94,6 +95,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
   onRefreshStatus,
   onOpenFolder,
 }) => {
+  const { t } = useI18n();
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [reconfiguringId, setReconfiguringId] = useState<string | null>(null);
   const [openingGuiId, setOpeningGuiId] = useState<string | null>(null);
@@ -254,25 +256,22 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Gerenciador de Emuladores"
+        aria-label={t("emulators.title")}
         className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#242838] bg-[#0b0c10] shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#242838] bg-[#13151d] px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-[#f3f4f6]">
-              Gerenciador de Emuladores
+              {t("emulators.title")}
             </h2>
-            <p className="text-xs text-[#8b92a8]">
-              Catálogo Tier S, A e B com notas, resumo técnico e instalação
-              portátil em 1 clique.
-            </p>
+            <p className="text-xs text-[#8b92a8]">{t("emulators.subtitle")}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             title="Fechar (Esc)"
-            aria-label="Fechar Gerenciador de Emuladores"
+            aria-label={t("emulators.close")}
             className="rounded-lg p-1.5 text-[#8b92a8] hover:bg-[#1a1d28] hover:text-[#f3f4f6] cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -289,7 +288,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Pesquisar emulador, console ou extensão (ex.: Switch, PS2, .nsp)..."
+                placeholder={t("emulators.searchPlaceholder")}
                 autoComplete="off"
                 className="h-[34px] w-full rounded-xl border border-[#242838] bg-[#0b0c10] pl-8 pr-7 text-xs text-[#f3f4f6] placeholder:text-[#8b92a8] transition-all focus:border-[#6d5dfc] focus:outline-none focus:ring-1 focus:ring-[#6d5dfc]/40"
               />
@@ -297,7 +296,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  title="Limpar pesquisa"
+                  title={t("emulators.clearSearch")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#8b92a8] hover:text-[#f3f4f6] cursor-pointer"
                 >
                   <X className="h-3 w-3" />
@@ -308,12 +307,12 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
             <select
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
-              aria-label="Ordenar emuladores"
+              aria-label={t("emulators.sortLabel")}
               className="h-[34px] rounded-xl border border-[#242838] bg-[#0b0c10] px-2.5 text-xs text-[#f3f4f6] focus:border-[#6d5dfc] focus:outline-none cursor-pointer"
             >
-              <option value="rating">Maior nota</option>
-              <option value="name">Nome (A–Z)</option>
-              <option value="console">Console (A–Z)</option>
+              <option value="rating">{t("emulators.sortRating")}</option>
+              <option value="name">{t("emulators.sortName")}</option>
+              <option value="console">{t("emulators.sortConsole")}</option>
             </select>
 
             <Button
@@ -321,7 +320,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
               size="sm"
               onClick={() => void onRefreshStatus()}
               className="h-[34px] px-2 text-xs text-[#8b92a8] hover:text-[#f3f4f6]"
-              title="Reverifique se BIOS, prod.keys e firmware já foram adicionados"
+              title={t("emulators.refresh")}
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
@@ -335,7 +334,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
               <RefreshCw
                 className={cn("h-3 w-3", checkingUpdates && "animate-spin")}
               />
-              Atualizações
+              {t("emulators.checkUpdates")}
             </Button>
           </div>
 
@@ -344,13 +343,13 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
             <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-[#242838] bg-[#0b0c10] p-0.5">
               {(
                 [
-                  { id: "all", label: "Todos", count: tierCounts.all },
+                  { id: "all", label: t("emulators.filterAll"), count: tierCounts.all },
                   { id: "S", label: "Tier S", count: tierCounts.S },
                   { id: "A", label: "Tier A", count: tierCounts.A },
                   { id: "B", label: "Tier B", count: tierCounts.B },
                   {
                     id: "installed",
-                    label: "Instalados",
+                    label: t("emulators.filterInstalled"),
                     count: tierCounts.installed,
                   },
                 ] as const
@@ -423,7 +422,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                     : "border-[#242838] bg-[#0b0c10] text-[#8b92a8] hover:bg-[#1a1d28] hover:text-[#f3f4f6]"
                 )}
               >
-                Sem BIOS
+                {t("emulators.filterNoBios")}
               </button>
             </div>
           </div>
@@ -433,7 +432,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
         <div className="flex-1 space-y-3 overflow-y-auto p-6">
           {filteredEmulators.length === 0 ? (
             <div className="rounded-xl border border-[#242838] bg-[#13151d] p-8 text-center text-xs text-[#8b92a8]">
-              <p>Nenhum emulador encontrado com os filtros atuais.</p>
+              <p>{t("emulators.noResults")}</p>
               {hasActiveFilters && (
                 <Button
                   variant="secondary"
@@ -441,7 +440,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                   onClick={clearFilters}
                   className="mt-3 h-8 text-xs"
                 >
-                  Limpar filtros
+                  {t("emulators.clearFilters")}
                 </Button>
               )}
             </div>
@@ -493,7 +492,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                               className="rounded border border-[#6d5dfc]/40 bg-[#6d5dfc]/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300"
                               title="Core individual via RetroArch portátil — baixa somente este emulador sem precisar do pacote completo"
                             >
-                              RetroArch Core
+                              {t("emulators.retroarchCoreBadge")}
                             </span>
                           )}
 
@@ -521,7 +520,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                           {emu.installed && (
                             <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                               <CheckCircle2 className="h-3 w-3" />
-                              {emu.installed_version || "Instalado"}
+                              {emu.installed_version || t("emulators.installedBadge")}
                             </span>
                           )}
                           {hasUpdate && check?.latest_version && (
@@ -576,12 +575,12 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                         <Download className="h-3.5 w-3.5" />
                       )}
                       {isWorking
-                        ? "Instalando..."
+                        ? t("emulators.installing")
                         : !emu.installed
-                          ? "Instalar"
+                          ? t("emulators.install")
                           : hasUpdate
-                            ? "Atualizar"
-                            : "Reinstalar"}
+                            ? t("emulators.update")
+                            : t("emulators.reinstall")}
                     </Button>
                   </div>
 
@@ -815,7 +814,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                             ) : (
                               <ExternalLink className="h-3 w-3 text-[#6d5dfc]" />
                             )}
-                            Abrir Emulador
+                            {t("emulators.openEmulator")}
                           </Button>
                           <Button
                             variant="ghost"
@@ -830,7 +829,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                             ) : (
                               <Wrench className="h-3 w-3" />
                             )}
-                            Reparar
+                            {t("emulators.repairSaves")}
                           </Button>
                           <Button
                             variant="ghost"
@@ -849,7 +848,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                             ) : (
                               <Trash2 className="h-3 w-3" />
                             )}
-                            Desinstalar
+                            {t("emulators.uninstall")}
                           </Button>
                         </div>
                       )}
@@ -889,7 +888,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                           disabled={uninstallingId === emu.entry.id}
                           onClick={() => setConfirmUninstallId(null)}
                         >
-                          Cancelar
+                          {t("emulators.cancel")}
                         </Button>
                         <Button
                           size="sm"
@@ -902,7 +901,7 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
                           ) : (
                             <Trash2 className="h-3 w-3" />
                           )}
-                          Confirmar
+                          {t("emulators.confirmUninstall")}
                         </Button>
                       </div>
                     </div>
@@ -927,7 +926,8 @@ export const EmulatorsDrawer: React.FC<EmulatorsDrawerProps> = ({
             • ROMs e BIOS devem ser fornecidos pelo usuário.
           </span>
           <span className="shrink-0 font-medium tabular-nums text-[#f3f4f6]">
-            {tierCounts.installed}/{tierCounts.all} instalados
+            {tierCounts.installed}/{tierCounts.all}{" "}
+            {t("emulators.installedCountSuffix")}
           </span>
         </div>
       </aside>

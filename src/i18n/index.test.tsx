@@ -38,4 +38,11 @@ describe("i18n", () => {
     expect(screen.getByTestId("locale")).toHaveTextContent("en-US");
     expect(screen.getByTestId("label")).toHaveTextContent("Play Time");
   });
+
+  it("provides localized labels for EmulatorsDrawer and RetroAchievementsModal", () => {
+    expect(translate("pt-BR", "emulators.title")).toBe("Gerenciador de Emuladores");
+    expect(translate("en-US", "emulators.title")).toBe("Emulator Manager");
+    expect(translate("pt-BR", "ra.title")).toBe("Conquistas & Troféus (RetroAchievements)");
+    expect(translate("en-US", "ra.title")).toBe("Achievements & Trophies (RetroAchievements)");
+  });
 });
