@@ -1,5 +1,37 @@
 # ZeroLauncher — Release Notes
 
+## v0.3.0 (2026-12-18) — RetroAchievements, Cores RetroArch Individuais, Novo Layout Lateral e Auditoria Completa
+
+### Novidades
+- **RetroAchievements + Troféus Locais Offline (PS3, PS4 e PS Vita)**:
+  - Integração 100% opcional e à parte (não exige login para usar o ZeroLauncher), utilizando **Connect Token** sem jamais salvar sua senha em disco.
+  - Auto-configuração nos **5 emuladores nativos** (**DuckStation**, **PCSX2**, **Dolphin**, **PPSSPP** e **Flycast**) preservando seções e comentários existentes dos arquivos INI/CFG.
+  - Leitura offline de **troféus locais** de **RPCS3 (PS3)**, **shadPS4 (PS4)** e **Vita3K (PS Vita)** sem exigir conta nem internet.
+  - Exibição de progresso de conquistas/troféus na lista, na grade e na Ficha Técnica, além de cache local de badges.
+- **Cores RetroArch Individuais Sob Demanda**:
+  - Os **6 consoles retrô** — **SNES (`Snes9x`)**, **GBA/GB (`mGBA`)**, **NES (`Mesen`)**, **NDS (`melonDS`)**, **N64 (`Mupen64Plus-Next`)** e **Mega Drive (`Genesis Plus GX`)** — agora são instalados e removidos individualmente na listagem de emuladores (com badge `RetroArch Core` e sem prefixo duplicado no nome).
+  - A base compartilhada do RetroArch portátil em `.tools/retroarch/` é baixada automaticamente apenas uma única vez (protegida por lock contra concorrência), compartilhando `saves/` e `bios/` entre os cores.
+- **Desinstalação Segura de Emuladores**:
+  - Novo botão **Desinstalar** com confirmação inline no Gerenciador de Emuladores, removendo apenas os binários do emulador ou o core selecionado (e limpando a base RetroArch se nenhum outro core restar), preservando ROMs, saves, mods e BIOS.
+- **Novo Layout da Tela Inicial e Preferências Portáteis**:
+  - Barra lateral esquerda **recolhível (*collapse*)** e **redimensionável até ~30%** da janela, alternância **Lista / Grade** com carregamento progressivo na grade (`48` cards por lote + `IntersectionObserver`), agrupamento automático de múltiplas versões/revisões de ROMs e espelhamento portátil de preferências não-sensíveis de UI em `.metadata/ui-prefs.json`.
+
+### Segurança & Robustez (Auditoria Completa — Ondas A, B e C)
+- **Validação estrita de IPC (`SEC-01`)**: validação de `workspace_path` contra `ActiveWorkspace` em todos os comandos operacionais antes de acessar disco ou liberar escopo do `assetProtocol`.
+- **Downloads & Extração Seguros (`SEC-02`, `SEC-04`, `SEC-06`)**: exigência estrita de HTTPS, limites máximos de download e extração contra *Zip/7z Bomb*, suporte opcional a verificação de integridade **SHA-256** no catálogo e nos downloads de emuladores/cores, e resolução de `tailscale.exe` via caminho absoluto.
+- **Correção de Extração `.7z` no Google Drive for Desktop (`G:\`)**: higienização automática de caminhos `.7z` (`sanitize_7z_entry_path`) removendo espaços iniciais/finais, pontos finais, caracteres inválidos e prefixando nomes reservados do Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), com tolerância segura para arquivos não-críticos incompatíveis (`Os { code: 87 }`).
+- **Performance & Modularização (`ROB-01..04`, `PERF-01..02`, `FE-01..02`)**:
+  - Offload de comandos bloqueantes de filesystem e hashing MD5 para `tokio::task::spawn_blocking`.
+  - Varredura de ROMs paralelizada por console (`std::thread::scope`), reutilização de clientes `reqwest` via `OnceLock` e `User-Agent` dinâmico com `CARGO_PKG_VERSION`.
+  - Correção de listeners no redimensionamento da `Sidebar`, eliminação de código legado duplicado no instalador RetroArch e modularização de `GameList.tsx` (`GameGridView.tsx`, `GameRowMenu.tsx`) e `md5.rs`.
+
+### Portabilidade, i18n & CI/CD
+- **Portabilidade Windows (`PORT-01`, `PORT-02`)**: criação sob demanda de `megadrive/bios/` (Sega CD), aviso explícito sobre armazenamento de tokens na nuvem em `.metadata/` e documentação do pré-requisito **WebView2 Runtime** para Windows 10 offline.
+- **Internacionalização (`FE-03`)**: dicionário `i18n` (`pt-BR` / `en-US`) expandido para `EmulatorsDrawer` e `RetroAchievementsModal` com paridade garantida por teste automatizado.
+- **Qualidade & CI (`CI-01`)**: auditoria de dependências Rust (`rustsec/audit-check`) no CI, suporte a `retroarch_core` no `update-catalog.yml`, **42 testes unitários Rust** (`cargo test`), **19 testes frontend** (`Vitest`), `ESLint` (`0` erros/avisos) e `cargo clippy --all-targets -- -D warnings` (`0` avisos).
+
+---
+
 ## v0.2.1 (2026-12-13) — Streaming Sunshine, Tempo Jogado, Segurança, Performance e Qualidade
 
 ### Novidades

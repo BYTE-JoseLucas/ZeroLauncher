@@ -36,8 +36,8 @@
 
 Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLucas/ZeroLauncher/releases/latest)**:
 
-- **Instalador Windows (`ZeroLauncher_0.2.1_x64-setup.exe`)** — instalação rápida (~3 MiB) com atalho no Menu Iniciar e bootstrapper WebView2 (`downloadBootstrapper`).
-- **Executável Portátil (`ZeroLauncher.exe`)** — basta baixar e executar (~7,5 MiB) sem instalação; detecta automaticamente `zerolauncher-library.json` ao lado do executável.
+- **Instalador Windows (`ZeroLauncher_0.3.0_x64-setup.exe`)** — instalação rápida (~3,1 MiB) com atalho no Menu Iniciar e bootstrapper WebView2 (`downloadBootstrapper`).
+- **Executável Portátil (`ZeroLauncher.exe`)** — basta baixar e executar (~8,0 MiB) sem instalação; detecta automaticamente `zerolauncher-library.json` ao lado do executável.
 - **Verificação de integridade (`SHA256SUMS.txt`)** — checksums SHA-256 oficiais de todos os binários publicados.
 
 > **Pré-requisito WebView2 (Windows 10 / uso offline):** O Windows 11 já traz o Microsoft Edge WebView2 Runtime nativamente. Em instalações mais antigas do Windows 10, o instalador usa `downloadBootstrapper` (requer conexão à internet na primeira execução caso o runtime não esteja instalado). Para uso 100% offline em pendrives, instale previamente o *WebView2 Evergreen Standalone Installer* no PC de destino.
@@ -52,8 +52,9 @@ Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLuc
 
 <br />
 
-- **Listagem Moderna em Tabela**: Miniaturas reais das capas, ordenação clicável por qualquer coluna (**Jogo**, **Plataforma**, **Emulador**, **Gênero**, **Tempo Jogado**, **Jogado**, **Última Vez** e **Tamanho**), filtro **Somente Favoritos**, seletor de densidade **Confortável / Compacta**, personalização de colunas visíveis, busca com debounce, virtualização automática para bibliotecas grandes e atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`).
-- **Topo Limpo e Inteligente**: Exibe **Todos** e apenas os emuladores instalados na barra superior, além de suporte a idioma **Português (BR)** / **English (US)** em Configurações.
+- **Novo Layout com Barra Lateral Recolhível e Visão Lista / Grade**: Barra lateral esquerda recolhível e redimensionável (até ~30% da janela), alternância entre **Lista** (tabela ordenável por **Jogo**, **Plataforma**, **Emulador**, **Gênero**, **Conquistas**, **Tempo Jogado**, **Jogado**, **Última Vez** e **Tamanho**) e **Grade** (cards 16:9 com carregamento progressivo), agrupamento automático de versões/revisões de ROMs, filtro **Somente Favoritos**, seletor de densidade **Confortável / Compacta**, personalização de colunas, busca com debounce, virtualização automática e atalhos de teclado (`↑`, `↓`, `Enter`, `/`, `Esc`).
+- **RetroAchievements & Troféus Locais Offline**: Integração opcional e à parte com **RetroAchievements** (Connect Token sem salvar senha em disco) para os 5 emuladores nativos (**DuckStation**, **PCSX2**, **Dolphin**, **PPSSPP** e **Flycast**) + os 6 cores retrô via RetroArch portátil, além de leitura **100% offline** dos troféus locais de **PS3 (RPCS3)**, **PS4 (shadPS4)** e **PS Vita (Vita3K)**.
+- **Topo Limpo e Bilíngue**: Suporte a idioma **Português (BR)** / **English (US)** em Configurações com preferências de interface espelhadas de forma portátil em `.metadata/ui-prefs.json`.
 - **Ficha Técnica & Menu de Ações (`•••`)**: Acesso em 1 clique à **Ficha Técnica** lateral (edição de metadados, **Capa Local**, **Auto Capa**, **Tempo Jogado**, caminho da ROM e status de save portátil), às pastas dedicadas (**Games**, **Saves**, **Mods / DLCs**, **BIOS**, **Keys** e **Firmware**) e ao visualizador por jogo de **Mods, DLCs e Updates**.
 - **Capas e Gêneros Automáticos na Web**: Busca paralela em cascata (**ScreenScraper.fr → RAWG.io → Libretro Boxart/Titles → Wikipedia API**, sem exigir API Key) trazendo capas, **Gênero em PT-BR**, ano, estúdio e sinopse.
 - **Streaming Remoto Integrado (Sunshine + Moonlight)**: Gerenciamento portátil de **Sunshine** em `.tools/sunshine/`, pareamento Moonlight por PIN, driver **ViGEmBus** e exportação automática da biblioteca/favoritos para jogar no celular, TV ou tablet.
@@ -76,17 +77,17 @@ Tudo fica concentrado na pasta da sua biblioteca (pronta para HD externo, pendri
 | **S** | **PCSX2** | PlayStation 2 | `9.8` | BIOS (`ps2/bios/`) | — |
 | **S** | **DuckStation** | PlayStation 1 | `9.8` | BIOS (`ps1/bios/`) | — |
 | **S** | **PPSSPP** | PSP | `9.8` | Não | `mods/` |
-| **S** | **mGBA** | Game Boy / GBC / GBA | `9.7` | Não | — |
-| **S** | **Mesen** | NES / Multi-Retrô | `9.7` | Não | — |
-| **A** | **Snes9x** | Super Nintendo (SNES) | `9.4` | Não | — |
+| **S** | **mGBA** *(RetroArch Core)* | Game Boy / GBC / GBA | `9.8` | Não | — |
+| **S** | **Mesen** *(RetroArch Core)* | NES / Multi-Retrô | `9.7` | Não | — |
+| **S** | **Snes9x** *(RetroArch Core)* | Super Nintendo (SNES) | `9.6` | Não | — |
 | **A** | **Cemu** | Nintendo Wii U | `9.4` | Não | `mods/` |
 | **A** | **RPCS3** | PlayStation 3 | `9.3` | Firmware (`ps3/firmware/`) | `mods/` |
-| **A** | **melonDS** | Nintendo DS | `9.2` | Opcional (`nds/bios/`) | — |
+| **A** | **melonDS** *(RetroArch Core)* | Nintendo DS | `9.3` | Opcional (`nds/bios/`) | — |
+| **A** | **Genesis Plus GX** *(RetroArch Core)* | Mega Drive / Sega CD | `9.3` | Opcional (`megadrive/bios/`) | — |
+| **A** | **Mupen64Plus-Next** *(RetroArch Core)* | Nintendo 64 | `9.2` | Não | — |
 | **A** | **Azahar** | Nintendo 3DS | `9.1` | Não | `mods/` |
 | **A** | **Ryujinx (Ryubing)** | Nintendo Switch | `9.0` | Keys + Firmware (`switch/keys/`, `switch/firmware/`) | `mods/` *(autoload)* |
 | **A** | **Flycast** | Sega Dreamcast | `9.0` | Não | — |
-| **A** | **RMG** | Nintendo 64 | `9.0` | Não | — |
-| **A** | **Ares** | Mega Drive / Multi-Sistema | `9.0` | Não | — |
 | **B** | **Eden** | Nintendo Switch (Alt) | `8.7` | Keys + Firmware (`switch_eden/keys/`, `switch_eden/firmware/`) | `mods/` |
 | **B** | **Xenia Canary** | Xbox 360 | `8.4` | Não | — |
 | **B** | **xemu** | Xbox Clássico | `8.2` | BIOS (`xbox/bios/`) | — |
@@ -117,10 +118,13 @@ MinhaBiblioteca/
 ├── zerolauncher-library.json      # Manifesto da biblioteca e emuladores instalados
 ├── .emulators/                    # Binários isolados dos emuladores
 ├── .tools/
+│   ├── retroarch/                 # Base compartilhada RetroArch portátil (cores sob demanda)
 │   └── sunshine/                  # Servidor Sunshine portátil (streaming Moonlight)
 ├── .metadata/
 │   ├── library-cache.json         # Metadados, gêneros, favoritos e histórico
 │   ├── playtime.json              # Tempo jogado portátil (preservado entre PCs)
+│   ├── ui-prefs.json              # Preferências de layout e interface (portáteis)
+│   ├── retroachievements.json     # Sessão opcional e preferências do RetroAchievements
 │   ├── controller-config.json     # Preferências de controles
 │   ├── zerolauncher.log           # Log estruturado com rotação automática (512 KiB)
 │   └── covers/                    # Capas em cache local
