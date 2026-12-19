@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-13T07:20:19Z",
+  "updated_at": "2026-12-18T21:37:06Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.226/pcsx2-v2.9.226-windows-x64-Qt.7z",
-      "latest_version": "v2.9.226",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.241/pcsx2-v2.9.241-windows-x64-Qt.7z",
+      "latest_version": "v2.9.241",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
@@ -97,8 +97,8 @@
       "repo": "stenzek/duckstation",
       "api_base": null,
       "asset_pattern": "(?i)duckstation-windows-x64-release\\.zip$",
-      "download_url": "https://github.com/stenzek/duckstation/releases/download/preview/duckstation-windows-x64-release.zip",
-      "latest_version": "preview",
+      "download_url": "https://github.com/stenzek/duckstation/releases/download/v0.1-13173/duckstation-windows-x64-release.zip",
+      "latest_version": "v0.1-13173",
       "executable_name": "duckstation-qt-x64-ReleaseLTCG.exe",
       "executable_fallbacks": [
         "duckstation-qt",
@@ -137,8 +137,8 @@
       "repo": "hrydgard/ppsspp",
       "api_base": null,
       "asset_pattern": "(?i)PPSSPP-.*-Windows-x64\\.zip$",
-      "download_url": "https://github.com/hrydgard/ppsspp/releases/download/v2.0/PPSSPP-v2.0-Windows-x64.zip",
-      "latest_version": "v2.0",
+      "download_url": "https://github.com/hrydgard/ppsspp/releases/download/v2.0.1/PPSSPP-v2.0.1-Windows-x64.zip",
+      "latest_version": "v2.0.1",
       "executable_name": "PPSSPPWindows64.exe",
       "executable_fallbacks": [
         "PPSSPPWindows64.exe",
@@ -388,8 +388,8 @@
       "repo": "azahar-emu/azahar",
       "api_base": null,
       "asset_pattern": "(?i)^azahar-windows-msvc-[0-9.]+\\.zip$",
-      "download_url": "https://github.com/azahar-emu/azahar/releases/download/2127.1/azahar-windows-msvc-2127.1.zip",
-      "latest_version": "2127.1",
+      "download_url": "https://github.com/azahar-emu/azahar/releases/download/2127.1.1/azahar-windows-msvc-2127.1.1.zip",
+      "latest_version": "2127.1.1",
       "executable_name": "azahar.exe",
       "executable_fallbacks": [
         "azahar.exe",
@@ -646,7 +646,7 @@
       "repo": "xemu-project/xemu",
       "api_base": null,
       "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
-      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.140-14-g216b00c951-windows-x86_64.zip",
+      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.141-2-gfdffc507c7-windows-x86_64.zip",
       "latest_version": "pre-release",
       "executable_name": "xemu.exe",
       "executable_fallbacks": [
@@ -715,8 +715,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-09-547a7f5494832680ed740ac4f77ca16f0c7d0ba7/shadps4-win64-sdl-2026-12-09-547a7f5.zip",
-      "latest_version": "Pre-release-shadPS4-2026-12-09-547a7f5494832680ed740ac4f77ca16f0c7d0ba7",
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-17-620a7e1348746cca129265ced1e489e5c127bc5a/shadps4-win64-sdl-2026-12-17-620a7e1.zip",
+      "latest_version": "Pre-release-shadPS4-2026-12-17-620a7e1348746cca129265ced1e489e5c127bc5a",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
