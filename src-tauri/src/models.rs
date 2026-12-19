@@ -623,3 +623,16 @@ pub struct GameAchievementsDetail {
     pub achievements: Vec<AchievementItem>,
     pub warning: Option<String>,
 }
+
+/// Non-sensitive UI layout preferences mirrored inside `.metadata/ui-prefs.json`
+/// so view mode, density, visible columns, and sidebar layout follow the portable workspace.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PortableUiPrefs {
+    pub view_mode: Option<String>,
+    pub list_density: Option<String>,
+    pub visible_columns: Option<HashMap<String, bool>>,
+    pub sidebar_collapsed: Option<bool>,
+    pub sidebar_width: Option<u32>,
+    pub locale: Option<String>,
+}

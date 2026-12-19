@@ -883,29 +883,39 @@ export const SunshineModal: React.FC<SunshineModalProps> = ({
               </div>
 
               {showCreds && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#242838] bg-[#0b0c10] px-3 py-2 font-mono text-[11px] text-[#8b92a8]">
-                  <span>
-                    Usuário:{" "}
-                    <strong className="text-white">
-                      {activeSettings.api_user}
-                    </strong>{" "}
-                    • Senha:{" "}
-                    <strong className="text-white">
-                      {activeSettings.api_pass}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy("pass", activeSettings.api_pass)}
-                    className="inline-flex items-center gap-1 rounded bg-[#13151d] px-2 py-0.5 text-indigo-300 hover:text-white cursor-pointer"
-                  >
-                    {copiedKey === "pass" ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    Copiar senha
-                  </button>
+                <div className="mt-3 space-y-1.5 rounded-xl border border-[#242838] bg-[#0b0c10] px-3 py-2 text-[11px] text-[#8b92a8]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                    <span>
+                      Usuário:{" "}
+                      <strong className="text-white">
+                        {activeSettings.api_user}
+                      </strong>{" "}
+                      • Senha:{" "}
+                      <strong className="text-white">
+                        {activeSettings.api_pass}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy("pass", activeSettings.api_pass)}
+                      className="inline-flex items-center gap-1 rounded bg-[#13151d] px-2 py-0.5 text-indigo-300 hover:text-white cursor-pointer"
+                    >
+                      {copiedKey === "pass" ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      Copiar senha
+                    </button>
+                  </div>
+                  <p className="text-[10px] leading-snug text-[#8b92a8]/90">
+                    Credenciais locais salvas em{" "}
+                    <code className="rounded bg-[#1a1d28] px-1 text-[#f3f4f6]">
+                      .tools/sunshine/config/
+                    </code>{" "}
+                    para portabilidade — evite compartilhar essa pasta publicamente
+                    na nuvem.
+                  </p>
                 </div>
               )}
             </section>

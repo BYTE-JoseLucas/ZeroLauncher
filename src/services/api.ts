@@ -15,6 +15,7 @@ import {
   type GameSaveInfo,
   type InstalledEmulatorInfo,
   type MetadataSettings,
+  type PortableUiPrefs,
   type ReleaseCheckResult,
   type RetroAchievementsSettingsUpdate,
   type RetroAchievementsStatus,
@@ -381,6 +382,12 @@ export const api = {
       workspacePath,
       gameId,
     }),
+
+  getUiPrefs: (workspacePath: string) =>
+    invoke<PortableUiPrefs>("get_ui_prefs", { workspacePath }),
+
+  saveUiPrefs: (workspacePath: string, prefs: PortableUiPrefs) =>
+    invoke<void>("save_ui_prefs", { workspacePath, prefs }),
 
   openExternalUrl: (url: string) =>
     invoke<void>("open_external_url", { url }),

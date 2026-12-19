@@ -19,7 +19,7 @@ use error::{AppError, AppResult};
 use models::{
     ActiveGameSession, Catalog, ConnectedController, ControllerConfig, ControllerLiveState,
     EmulatorStatus, GameAchievementsDetail, GameAchievementsSummary, GameAddonsReport, GameEntry,
-    GameSaveInfo, InstalledEmulatorInfo, MetadataSettings, ReleaseCheckResult,
+    GameSaveInfo, InstalledEmulatorInfo, MetadataSettings, PortableUiPrefs, ReleaseCheckResult,
     RetroAchievementsSettingsUpdate, RetroAchievementsStatus, RetroArchStatus, ScanResult,
     SunshinePairedClient, SunshineSettings, SunshineStatus, UpdateGamePayload, WorkspaceStatus,
 };
@@ -934,6 +934,29 @@ async fn get_game_achievements_detail(
 }
 
 #[tauri::command]
+async fn get_ui_prefs(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+) -> Result<PortableUiPrefs, String> {
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
+    tokio::task::spawn_blocking(move || workspace::load_ui_prefs(&ws))
+        .await
+        .map_err(|e| format!("Erro interno ao ler preferências de UI: {}", e))
+}
+
+#[tauri::command]
+async fn save_ui_prefs(
+    active_ws: State<'_, ActiveWorkspace>,
+    workspace_path: String,
+    prefs: PortableUiPrefs,
+) -> Result<(), String> {
+    let ws = resolve_active_workspace(&active_ws, &workspace_path)?;
+    tokio::task::spawn_blocking(move || workspace::save_ui_prefs(&ws, &prefs))
+        .await
+        .map_err(|e| format!("Erro interno ao salvar preferências de UI: {}", e))?
+}
+
+#[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
     let safe_url = validate_external_http_url(&url)?;
     app.opener()
@@ -1021,6 +1044,8 @@ pub fn run() {
             get_cached_achievements_summaries,
             sync_all_achievements,
             get_game_achievements_detail,
+            get_ui_prefs,
+            save_ui_prefs,
             open_external_url,
         ])
         .run(tauri::generate_context!())

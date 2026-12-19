@@ -469,3 +469,12 @@ export interface GameAchievementsDetail {
   achievements: AchievementItem[];
   warning: string | null;
 }
+
+export interface PortableUiPrefs {
+  view_mode?: string | null;
+  list_density?: string | null;
+  visible_columns?: Record<string, boolean> | null;
+  sidebar_collapsed?: boolean | null;
+  sidebar_width?: number | null;
+  locale?: string | null;
+}

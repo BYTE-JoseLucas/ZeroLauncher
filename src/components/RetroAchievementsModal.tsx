@@ -277,7 +277,12 @@ export const RetroAchievementsModal: React.FC<RetroAchievementsModalProps> = ({
                 <strong className="text-[#f3f4f6]">Connect Token</strong>{" "}
                 oficial e <strong className="text-[#f3f4f6]">nunca é salva</strong>{" "}
                 em disco. A Web API Key é opcional e habilita perfil, barra de
-                progresso e lista de conquistas dentro do ZeroLauncher.
+                progresso e lista de conquistas dentro do ZeroLauncher. Para
+                manter portabilidade entre PCs, o token e a API Key ficam em{" "}
+                <code className="rounded bg-[#1a1d28] px-1 text-[#f3f4f6]">
+                  .metadata/
+                </code>{" "}
+                — evite compartilhar essa pasta publicamente na nuvem.
               </p>
 
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

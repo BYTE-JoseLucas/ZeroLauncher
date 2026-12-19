@@ -1,7 +1,8 @@
 use crate::catalog::load_embedded_catalog;
 use crate::downloader::find_emulator_executable;
 use crate::models::{
-    GameEntry, InstalledEmulatorInfo, LibraryCache, LibraryManifest, WorkspaceStatus,
+    GameEntry, InstalledEmulatorInfo, LibraryCache, LibraryManifest, PortableUiPrefs,
+    WorkspaceStatus,
 };
 use crate::saves::configure_emulator_saves;
 use chrono::Utc;
@@ -94,6 +95,33 @@ pub const METADATA_DIR: &str = ".metadata";
 pub const COVERS_DIR: &str = "covers";
 pub const CACHE_FILENAME: &str = "library-cache.json";
 pub const PLAYTIME_FILENAME: &str = "playtime.json";
+pub const UI_PREFS_FILENAME: &str = "ui-prefs.json";
+
+pub fn ui_prefs_path(workspace: &Path) -> PathBuf {
+    metadata_dir(workspace).join(UI_PREFS_FILENAME)
+}
+
+pub fn load_ui_prefs(workspace: &Path) -> PortableUiPrefs {
+    let path = ui_prefs_path(workspace);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return PortableUiPrefs::default();
+    };
+    match serde_json::from_str::<PortableUiPrefs>(&raw) {
+        Ok(prefs) => prefs,
+        Err(e) => {
+            log::warn!("ui-prefs.json corrompido ({}); recriando.", e);
+            let _ = backup_corrupt_file(&path);
+            PortableUiPrefs::default()
+        }
+    }
+}
+
+pub fn save_ui_prefs(workspace: &Path, prefs: &PortableUiPrefs) -> Result<(), String> {
+    let path = ui_prefs_path(workspace);
+    let content = serde_json::to_string_pretty(prefs)
+        .map_err(|e| format!("Erro ao serializar {}: {}", UI_PREFS_FILENAME, e))?;
+    write_file_atomic(&path, content.as_bytes())
+}
 
 pub fn manifest_path(workspace: &Path) -> PathBuf {
     workspace.join(MANIFEST_FILENAME)
@@ -826,6 +854,46 @@ mod tests {
         // Same-folder layout has highest priority: <exe_dir>/
         fs::write(manifest_path(&exe_dir), b"{}").unwrap();
         assert_eq!(find_portable_workspace_from_exe(&exe_path), Some(exe_dir));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_ui_prefs_roundtrip_and_corrupt_recovery() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_ui_prefs_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(metadata_dir(&tmp)).unwrap();
+
+        let prefs = PortableUiPrefs {
+            view_mode: Some("grid".to_string()),
+            list_density: Some("compact".to_string()),
+            visible_columns: None,
+            sidebar_collapsed: Some(true),
+            sidebar_width: Some(260),
+            locale: Some("pt-BR".to_string()),
+        };
+        save_ui_prefs(&tmp, &prefs).unwrap();
+        let loaded = load_ui_prefs(&tmp);
+        assert_eq!(loaded.view_mode.as_deref(), Some("grid"));
+        assert_eq!(loaded.list_density.as_deref(), Some("compact"));
+        assert_eq!(loaded.sidebar_collapsed, Some(true));
+        assert_eq!(loaded.sidebar_width, Some(260));
+
+        // Corrupt JSON must be backed up and recovered cleanly
+        fs::write(ui_prefs_path(&tmp), b"{not-json").unwrap();
+        let recovered = load_ui_prefs(&tmp);
+        assert!(recovered.view_mode.is_none());
+        let has_backup = fs::read_dir(metadata_dir(&tmp))
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("ui-prefs.json.corrupt.")
+            });
+        assert!(has_backup);
 
         let _ = fs::remove_dir_all(&tmp);
     }

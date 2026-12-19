@@ -177,6 +177,7 @@ export const App: React.FC = () => {
         loadedSunshine,
         loadedRaStatus,
         loadedAchievements,
+        loadedUiPrefs,
       ] = await Promise.all([
         api.getEmulatorsStatus(wsPath, currentSettings.catalog_url),
         api.getCachedGames(wsPath),
@@ -184,6 +185,7 @@ export const App: React.FC = () => {
         api.getSunshineStatus(wsPath, false).catch(() => null),
         api.getRaStatus(wsPath).catch(() => null),
         api.getCachedAchievementsSummaries(wsPath).catch(() => ({})),
+        api.getUiPrefs(wsPath).catch(() => null),
       ]);
       setEmulators(emuList);
       setGames(cachedGames);
@@ -192,6 +194,48 @@ export const App: React.FC = () => {
         setRaStatus(loadedRaStatus);
       }
       setAchievementsByGameId(loadedAchievements);
+      if (loadedUiPrefs) {
+        if (
+          loadedUiPrefs.view_mode === "list" ||
+          loadedUiPrefs.view_mode === "grid"
+        ) {
+          setViewMode(loadedUiPrefs.view_mode);
+          try {
+            window.localStorage.setItem("zl_view_mode", loadedUiPrefs.view_mode);
+          } catch {
+            // ignore
+          }
+        }
+        if (
+          loadedUiPrefs.list_density === "comfortable" ||
+          loadedUiPrefs.list_density === "compact"
+        ) {
+          setDensity(loadedUiPrefs.list_density);
+          try {
+            window.localStorage.setItem(
+              "zl_list_density",
+              loadedUiPrefs.list_density
+            );
+          } catch {
+            // ignore
+          }
+        }
+        if (loadedUiPrefs.visible_columns) {
+          const mergedCols: VisibleColumnsMap = {
+            ...DEFAULT_VISIBLE_COLUMNS,
+            ...loadedUiPrefs.visible_columns,
+          };
+          setVisibleColumns(mergedCols);
+          try {
+            window.localStorage.setItem(
+              "zl_visible_columns",
+              JSON.stringify(mergedCols)
+            );
+          } catch {
+            // ignore
+          }
+        }
+      }
       if (loadedSunshine) {
         setSunshineStatus(loadedSunshine);
         if (
@@ -465,35 +509,64 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [emulatorsOpen, streamingOpen, raOpen, controlsOpen, settingsOpen, selectedGameId, searchQuery]);
 
-  const handleChangeViewMode = useCallback((next: ViewMode) => {
-    setViewMode(next);
-    try {
-      window.localStorage.setItem("zl_view_mode", next);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const persistUiPrefsToWorkspace = useCallback(
+    (nextView: ViewMode, nextDensity: ListDensity, nextCols: VisibleColumnsMap) => {
+      const ws = workspacePathRef.current;
+      if (!ws) return;
+      void api
+        .saveUiPrefs(ws, {
+          view_mode: nextView,
+          list_density: nextDensity,
+          visible_columns: nextCols,
+        })
+        .catch(() => {
+          // non-fatal portable mirror error
+        });
+    },
+    []
+  );
 
-  const handleChangeDensity = useCallback((next: ListDensity) => {
-    setDensity(next);
-    try {
-      window.localStorage.setItem("zl_list_density", next);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const handleToggleColumn = useCallback((key: OptionalColumnKey) => {
-    setVisibleColumns((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
+  const handleChangeViewMode = useCallback(
+    (next: ViewMode) => {
+      setViewMode(next);
       try {
-        window.localStorage.setItem("zl_visible_columns", JSON.stringify(next));
+        window.localStorage.setItem("zl_view_mode", next);
       } catch {
         // ignore
       }
-      return next;
-    });
-  }, []);
+      persistUiPrefsToWorkspace(next, density, visibleColumns);
+    },
+    [density, visibleColumns, persistUiPrefsToWorkspace]
+  );
+
+  const handleChangeDensity = useCallback(
+    (next: ListDensity) => {
+      setDensity(next);
+      try {
+        window.localStorage.setItem("zl_list_density", next);
+      } catch {
+        // ignore
+      }
+      persistUiPrefsToWorkspace(viewMode, next, visibleColumns);
+    },
+    [viewMode, visibleColumns, persistUiPrefsToWorkspace]
+  );
+
+  const handleToggleColumn = useCallback(
+    (key: OptionalColumnKey) => {
+      setVisibleColumns((prev) => {
+        const next = { ...prev, [key]: !prev[key] };
+        try {
+          window.localStorage.setItem("zl_visible_columns", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        persistUiPrefsToWorkspace(viewMode, density, next);
+        return next;
+      });
+    },
+    [viewMode, density, persistUiPrefsToWorkspace]
+  );
 
   const handleCreateLibrary = async (path: string) => {
     const status = await api.createWorkspace(path);
