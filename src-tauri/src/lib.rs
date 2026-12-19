@@ -4,6 +4,7 @@ mod downloader;
 mod embed;
 mod error;
 mod logging;
+mod md5;
 mod metadata;
 mod models;
 mod retroachievements;

@@ -1,28 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Cpu,
-  FileText,
-  FolderOpen,
-  HardDrive,
-  KeyRound,
-  Layers,
   MoreHorizontal,
-  Package,
   Play,
-  Puzzle,
   RefreshCw,
-  Save,
   SearchX,
   Star,
   Trophy,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getConsoleMeta } from "@/components/ConsoleIcon";
+import { GameGridView, PLATFORM_THUMB_GRADIENTS } from "@/components/GameGridView";
+import { GameRowMenu, type OpenMenuState } from "@/components/GameRowMenu";
 import { useI18n } from "@/i18n";
 import { getCoverImageUrl } from "@/services/api";
 import {
   formatActivitySummary,
-  formatVersionLabel,
   groupGameVersions,
   pickGroupAchievementSummary,
   type GroupedGameEntry,
@@ -30,7 +23,6 @@ import {
 import {
   cn,
   formatBytes,
-  formatPlayTime,
   getGameInitials,
   parseRomFilenameMeta,
 } from "@/lib/utils";
@@ -53,8 +45,6 @@ export type SortColumn =
   | "achievements"
   | "activity"
   | "file_size_bytes";
-
-const GRID_PAGE_SIZE = 48;
 
 export type SortDirection = "asc" | "desc";
 
@@ -106,29 +96,6 @@ const PLATFORM_BADGE_STYLES: Record<string, string> = {
   xbox360: "bg-lime-500/15 text-lime-300 border-lime-500/30",
 };
 
-const PLATFORM_THUMB_GRADIENTS: Record<string, [string, string]> = {
-  switch: ["#e11d48", "#881337"],
-  switch_eden: ["#e11d48", "#581c87"],
-  snes: ["#7c3aed", "#312e81"],
-  nes: ["#dc2626", "#450a0a"],
-  gba: ["#c026d3", "#4a044e"],
-  n64: ["#d97706", "#064e3b"],
-  wiiu: ["#0891b2", "#0c4a6e"],
-  nds: ["#475569", "#0f172a"],
-  "3ds": ["#db2777", "#500724"],
-  ps1: ["#475569", "#0f172a"],
-  ps2: ["#2563eb", "#172554"],
-  ps3: ["#1d4ed8", "#0f172a"],
-  ps4: ["#0284c7", "#0c4a6e"],
-  psp: ["#0d9488", "#134e4a"],
-  psvita: ["#0284c7", "#1e1b4b"],
-  gamecube: ["#4f46e5", "#1e1b4b"],
-  megadrive: ["#52525b", "#18181b"],
-  dreamcast: ["#ea580c", "#431407"],
-  xbox: ["#16a34a", "#052e16"],
-  xbox360: ["#65a30d", "#14532d"],
-};
-
 const VIRTUALIZE_THRESHOLD = 100;
 const VIRTUALIZE_OVERSCAN = 10;
 
@@ -160,21 +127,13 @@ const GameListComponent: React.FC<GameListProps> = ({
   const [sortBy, setSortBy] = useState<SortColumn>("title");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [openMenu, setOpenMenu] = useState<{
-    group: GroupedGameEntry;
-    top: number;
-    bottom: number;
-    right: number;
-    openUpward: boolean;
-  } | null>(null);
+  const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [visibleRange, setVisibleRange] = useState<{ start: number; end: number }>({
     start: 0,
     end: 60,
   });
-  const [gridVisibleCount, setGridVisibleCount] = useState(GRID_PAGE_SIZE);
-  const gridSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const installedCount = emulators.filter((e) => e.installed).length;
 
@@ -320,45 +279,6 @@ const GameListComponent: React.FC<GameListProps> = ({
   const isVirtualized =
     viewMode === "list" && sortedGroups.length > VIRTUALIZE_THRESHOLD;
   const estimatedRowHeight = density === "compact" ? 52 : 66;
-
-  // Reset Grid progressive window when filter/sort/view changes
-  useEffect(() => {
-    if (viewMode === "grid") {
-      setGridVisibleCount(GRID_PAGE_SIZE);
-    }
-  }, [sortedGroups, viewMode]);
-
-  // Auto-expand Grid window so keyboard/gamepad navigation always reveals focused cards
-  useEffect(() => {
-    if (viewMode === "grid" && selectedIndex >= gridVisibleCount) {
-      setGridVisibleCount(
-        Math.min(
-          sortedGroups.length,
-          Math.ceil((selectedIndex + 1) / GRID_PAGE_SIZE) * GRID_PAGE_SIZE
-        )
-      );
-    }
-  }, [viewMode, selectedIndex, gridVisibleCount, sortedGroups.length]);
-
-  // Progressive infinite loading in Grid mode via IntersectionObserver
-  useEffect(() => {
-    if (viewMode !== "grid" || gridVisibleCount >= sortedGroups.length) return;
-    if (typeof IntersectionObserver === "undefined") return;
-    const sentinel = gridSentinelRef.current;
-    if (!sentinel) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setGridVisibleCount((prev) =>
-            Math.min(sortedGroups.length, prev + GRID_PAGE_SIZE)
-          );
-        }
-      },
-      { rootMargin: "320px" }
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [viewMode, gridVisibleCount, sortedGroups.length]);
 
   // Lightweight windowing for large libraries (>100 games) in List mode
   useEffect(() => {
@@ -640,186 +560,22 @@ const GameListComponent: React.FC<GameListProps> = ({
 
         {sortedGroups.length > 0 ? (
           viewMode === "grid" ? (
-            /* Grid View (16:9 Cover Cards, progressive windowing for large libraries) */
-            <>
-              <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                {sortedGroups.slice(0, gridVisibleCount).map((group, idx) => {
-                const game = group.primary;
-                const isSelected = idx === selectedIndex;
-                const meta = getConsoleMeta(game.console_id);
-                const coverSrc = getCoverImageUrl(
-                  game.cover_full_path,
-                  coverVersions[game.id]
-                );
-                const showCover =
-                  Boolean(coverSrc) && !failedCovers[game.id];
-                const [gradFrom, gradTo] =
-                  PLATFORM_THUMB_GRADIENTS[game.console_id] ?? [
-                    "#6d5dfc",
-                    "#1e1b4b",
-                  ];
-                const emu = emulatorById[game.console_id];
-                const emuInstalled = emu?.installed ?? false;
-                const ach = pickGroupAchievementSummary(
-                  group,
-                  achievementsByGameId
-                );
-                const playTimeStr = formatPlayTime(group.totalPlayTimeSeconds);
-
-                return (
-                  <div
-                    key={game.id}
-                    data-game-card="true"
-                    data-game-id={game.id}
-                    data-index={idx}
-                    tabIndex={0}
-                    onClick={() => {
-                      setSelectedIndex(idx);
-                      onSelectGame(game);
-                    }}
-                    onDoubleClick={() => onQuickPlay(game)}
-                    className={cn(
-                      "group relative flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-[#0e1017] transition-all hover:border-[#6d5dfc]/60 focus:outline-none",
-                      isSelected
-                        ? "border-[#6d5dfc] ring-1 ring-[#6d5dfc]/50 shadow-lg shadow-[#6d5dfc]/15"
-                        : "border-[#242838]"
-                    )}
-                  >
-                    {/* 16:9 Art Area without cropping */}
-                    <div
-                      className="relative aspect-video w-full overflow-hidden"
-                      style={{
-                        background: `linear-gradient(135deg, ${gradFrom}, ${gradTo})`,
-                      }}
-                    >
-                      {showCover ? (
-                        <>
-                          <img
-                            src={coverSrc!}
-                            alt=""
-                            aria-hidden="true"
-                            loading="lazy"
-                            className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-md"
-                          />
-                          <img
-                            src={coverSrc!}
-                            alt={game.title}
-                            loading="lazy"
-                            onError={() =>
-                              setFailedCovers((prev) => ({
-                                ...prev,
-                                [game.id]: true,
-                              }))
-                            }
-                            className="relative z-10 h-full w-full object-contain p-1.5 drop-shadow-md"
-                          />
-                        </>
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center">
-                          <span className="text-2xl font-black tracking-tight text-white/90 drop-shadow">
-                            {getGameInitials(game.title)}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Top Badges */}
-                      <span className="absolute left-2 top-2 z-20 rounded-md border border-white/15 bg-[#0b0c10]/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur">
-                        {meta.label}
-                      </span>
-
-                      <div className="absolute right-2 top-2 z-20 flex items-center gap-1">
-                        {ach && ach.total_count > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-[#0b0c10]/75 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur tabular-nums">
-                            <Trophy className="h-2.5 w-2.5" />
-                            {ach.unlocked_count}/{ach.total_count}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleFavorite(game);
-                          }}
-                          title={
-                            group.anyFavorite
-                              ? t("list.removeFavorite")
-                              : t("list.addFavorite")
-                          }
-                          className="rounded-md bg-[#0b0c10]/70 p-1 text-amber-400 backdrop-blur hover:bg-[#0b0c10] cursor-pointer"
-                        >
-                          <Star
-                            className={cn(
-                              "h-3 w-3",
-                              group.anyFavorite
-                                ? "fill-amber-400 text-amber-400"
-                                : "text-white/50"
-                            )}
-                          />
-                        </button>
-                      </div>
-
-                      {/* Quick Play Hover Overlay */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (emuInstalled) onQuickPlay(game);
-                          else onOpenEmulators();
-                        }}
-                        className="absolute bottom-2 right-2 z-20 inline-flex items-center gap-1 rounded-lg bg-[#6d5dfc] px-2.5 py-1.5 text-[11px] font-semibold text-white opacity-0 shadow-lg shadow-black/50 transition-opacity group-hover:opacity-100 hover:bg-[#5b4be3] cursor-pointer"
-                      >
-                        <Play className="h-3 w-3 fill-current" />
-                        {emuInstalled ? t("list.play") : t("list.install")}
-                      </button>
-                    </div>
-
-                    {/* Footer Info */}
-                    <div className="flex flex-1 flex-col justify-between p-3">
-                      <div className="flex items-start justify-between gap-1.5">
-                        <h3 className="line-clamp-1 text-xs font-semibold text-[#f3f4f6]">
-                          {game.title}
-                        </h3>
-                        {group.versions.length > 1 && (
-                          <span className="shrink-0 rounded-full border border-[#2e344b] bg-[#1a1e2e] px-1.5 py-0.5 text-[9px] font-medium text-[#9ca3af]">
-                            {group.versions.length}v
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#8b92a8]">
-                        <span className="truncate">
-                          {playTimeStr !== "—"
-                            ? playTimeStr
-                            : game.genre || meta.label}
-                        </span>
-                        <span className="shrink-0 tabular-nums">
-                          {formatBytes(game.file_size_bytes)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-              </div>
-              {gridVisibleCount < sortedGroups.length && (
-                <div
-                  ref={gridSentinelRef}
-                  className="flex items-center justify-center pb-5 pt-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setGridVisibleCount((prev) =>
-                        Math.min(sortedGroups.length, prev + GRID_PAGE_SIZE)
-                      )
-                    }
-                    className="rounded-lg border border-[#242838] bg-[#13151d] px-4 py-1.5 text-xs font-medium text-[#d1d5db] transition-colors hover:border-[#6d5dfc]/60 hover:text-white cursor-pointer"
-                  >
-                    Carregar mais jogos ({sortedGroups.length - gridVisibleCount}{" "}
-                    restantes)
-                  </button>
-                </div>
-              )}
-            </>
+            <GameGridView
+              groups={sortedGroups}
+              selectedIndex={selectedIndex}
+              emulatorById={emulatorById}
+              achievementsByGameId={achievementsByGameId}
+              coverVersions={coverVersions}
+              failedCovers={failedCovers}
+              onCoverError={(gameId) =>
+                setFailedCovers((prev) => ({ ...prev, [gameId]: true }))
+              }
+              onSelectIndex={setSelectedIndex}
+              onSelectGame={onSelectGame}
+              onQuickPlay={onQuickPlay}
+              onToggleFavorite={onToggleFavorite}
+              onOpenEmulators={onOpenEmulators}
+            />
           ) : (
             /* Refined Table View (Unified Platform+Emulator & Activity columns + Version Badges) */
             <div className="flex-1 overflow-x-auto">
@@ -1396,212 +1152,18 @@ const GameListComponent: React.FC<GameListProps> = ({
       </div>
 
       {/* Floating Row Actions Menu (Details, Version Switcher, Emulator Folders) */}
-      {openMenu && (() => {
-        const menuGroup = openMenu.group;
-        const menuGame = menuGroup.primary;
-        const menuEmu = emulatorById[menuGame.console_id];
-        const menuMeta = getConsoleMeta(menuGame.console_id);
-        const isSwitchLike =
-          menuGame.console_id === "switch" ||
-          menuGame.console_id === "switch_eden";
-
-        return (
-          <div
-            ref={menuRef}
-            role="menu"
-            style={{
-              position: "fixed",
-              right: `${openMenu.right}px`,
-              ...(openMenu.openUpward
-                ? { bottom: `${openMenu.bottom}px` }
-                : { top: `${openMenu.top}px` }),
-            }}
-            className="z-50 w-64 rounded-xl border border-[#242838] bg-[#13151d] p-1.5 text-xs shadow-2xl shadow-black/75"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpenMenu(null);
-                onSelectGame(menuGame);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-            >
-              <FileText className="h-3.5 w-3.5 text-[#6d5dfc]" />
-              <span>Ficha Técnica e Metadados</span>
-            </button>
-
-            {/* Version Picker when 2+ revisions are grouped */}
-            {menuGroup.versions.length > 1 && (
-              <>
-                <div className="my-1 border-t border-[#242838]" />
-                <div className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8b92a8]">
-                  <Layers className="h-3 w-3 text-[#6d5dfc]" />
-                  <span>Versões ({menuGroup.versions.length})</span>
-                </div>
-                {menuGroup.versions.map((ver) => (
-                  <button
-                    key={ver.id}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      onQuickPlay(ver);
-                    }}
-                    title={ver.rom_filename}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Play className="h-3 w-3 shrink-0 fill-[#6d5dfc] text-[#6d5dfc]" />
-                      <span className="truncate">{formatVersionLabel(ver)}</span>
-                    </span>
-                    {ver.id === menuGame.id && (
-                      <span className="shrink-0 rounded bg-[#6d5dfc]/20 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-300">
-                        Padrão
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </>
-            )}
-
-            {menuEmu && (
-              <>
-                <div className="my-1 border-t border-[#242838]" />
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#8b92a8]">
-                  Pastas • {menuMeta.label}
-                </div>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    onOpenFolder(menuEmu.games_dir);
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                >
-                  <FolderOpen className="h-3.5 w-3.5 text-[#8b92a8]" />
-                  <span>Pasta Games (ROMs)</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpenMenu(null);
-                    onOpenFolder(menuEmu.saves_dir);
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                >
-                  <Save className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Pasta Saves</span>
-                </button>
-
-                {menuEmu.mods_dir && (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        if (menuEmu.mods_dir) onOpenFolder(menuEmu.mods_dir);
-                      }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <Puzzle className="h-3.5 w-3.5 text-[#6d5dfc]" />
-                        <span>Pasta Mods / DLCs</span>
-                      </span>
-                      {menuEmu.mods_count > 0 && (
-                        <span className="rounded bg-[#6d5dfc]/20 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300 tabular-nums">
-                          {menuEmu.mods_count}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        onViewAddons(menuGame);
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                    >
-                      <Package className="h-3.5 w-3.5 text-indigo-400" />
-                      <span>Ver Mods, DLCs e Updates</span>
-                    </button>
-                  </>
-                )}
-
-                {menuEmu.bios_dir && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      if (menuEmu.bios_dir) onOpenFolder(menuEmu.bios_dir);
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      {isSwitchLike ? (
-                        <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-                      ) : (
-                        <Cpu className="h-3.5 w-3.5 text-sky-400" />
-                      )}
-                      <span>
-                        {menuEmu.bios_label ??
-                          (isSwitchLike ? "Pasta Keys" : "Pasta BIOS")}
-                      </span>
-                    </span>
-                    <span
-                      className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                        menuEmu.bios_ready
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-amber-500/15 text-amber-300"
-                      )}
-                    >
-                      {menuEmu.bios_ready ? "OK" : "Pendente"}
-                    </span>
-                  </button>
-                )}
-
-                {menuEmu.firmware_dir && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setOpenMenu(null);
-                      if (menuEmu.firmware_dir) {
-                        onOpenFolder(menuEmu.firmware_dir);
-                      }
-                    }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[#f3f4f6] transition-colors hover:bg-[#1a1d28] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <HardDrive className="h-3.5 w-3.5 text-rose-400" />
-                      <span>Pasta Firmware</span>
-                    </span>
-                    <span
-                      className={cn(
-                        "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                        menuEmu.firmware_ready
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-amber-500/15 text-amber-300"
-                      )}
-                    >
-                      {menuEmu.firmware_ready ? "OK" : "Pendente"}
-                    </span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        );
-      })()}
+      {openMenu && (
+        <GameRowMenu
+          openMenu={openMenu}
+          menuRef={menuRef}
+          emulatorById={emulatorById}
+          onClose={() => setOpenMenu(null)}
+          onSelectGame={onSelectGame}
+          onQuickPlay={onQuickPlay}
+          onOpenFolder={onOpenFolder}
+          onViewAddons={onViewAddons}
+        />
+      )}
     </div>
   );
 };
