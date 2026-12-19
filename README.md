@@ -36,9 +36,11 @@
 
 Baixe a versão mais recente na aba **[Releases](https://github.com/BYTE-JoseLucas/ZeroLauncher/releases/latest)**:
 
-- **Instalador Windows (`ZeroLauncher_0.2.1_x64-setup.exe`)** — instalação rápida (~3 MiB) com atalho no Menu Iniciar e bootstrapper WebView2.
+- **Instalador Windows (`ZeroLauncher_0.2.1_x64-setup.exe`)** — instalação rápida (~3 MiB) com atalho no Menu Iniciar e bootstrapper WebView2 (`downloadBootstrapper`).
 - **Executável Portátil (`ZeroLauncher.exe`)** — basta baixar e executar (~7,5 MiB) sem instalação; detecta automaticamente `zerolauncher-library.json` ao lado do executável.
 - **Verificação de integridade (`SHA256SUMS.txt`)** — checksums SHA-256 oficiais de todos os binários publicados.
+
+> **Pré-requisito WebView2 (Windows 10 / uso offline):** O Windows 11 já traz o Microsoft Edge WebView2 Runtime nativamente. Em instalações mais antigas do Windows 10, o instalador usa `downloadBootstrapper` (requer conexão à internet na primeira execução caso o runtime não esteja instalado). Para uso 100% offline em pendrives, instale previamente o *WebView2 Evergreen Standalone Installer* no PC de destino.
 
 ---
 
@@ -126,7 +128,7 @@ MinhaBiblioteca/
     ├── games/                     # ROMs / ISOs
     ├── saves/                     # Saves portáteis (incluindo pasta por jogo)
     ├── mods/                      # Mods, DLCs e Updates (autoload no Switch)
-    ├── bios/                      # BIOS (PS1, PS2, NDS, Xbox)
+    ├── bios/                      # BIOS (PS1, PS2, NDS, Xbox; opcional Mega Drive / Sega CD)
     ├── keys/                      # prod.keys / title.keys (Switch)
     └── firmware/                  # Firmware oficial (Switch, PS3, PS Vita)
 ```

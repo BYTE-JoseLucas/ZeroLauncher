@@ -299,7 +299,7 @@ pub fn console_supports_mods(console_id: &str) -> bool {
 }
 
 /// Idempotently creates `<console>/games/`, `<console>/saves/`, and console-specific
-/// system folders (`bios/` for PS1/PS2; `keys/` and `firmware/` for Switch) on demand.
+/// system folders (`bios/` for PS1/PS2/NDS/Xbox/Mega Drive; `keys/` and `firmware/` for Switch) on demand.
 /// Never overwrites existing files or saves.
 pub fn ensure_console_directories(
     workspace: &Path,
@@ -314,7 +314,7 @@ pub fn ensure_console_directories(
         .map_err(|e| format!("Erro ao criar pasta de saves '{}': {}", saves.display(), e))?;
 
     match console_id {
-        "ps1" | "ps2" | "nds" | "xbox" => {
+        "ps1" | "ps2" | "nds" | "xbox" | "megadrive" => {
             let bios = console_bios_dir(workspace, console_id);
             fs::create_dir_all(&bios)
                 .map_err(|e| format!("Erro ao criar pasta de BIOS '{}': {}", bios.display(), e))?;
@@ -894,6 +894,22 @@ mod tests {
                     .starts_with("ui-prefs.json.corrupt.")
             });
         assert!(has_backup);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_ensure_console_dirs_creates_megadrive_bios() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_md_bios_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        let (games, saves) = ensure_console_directories(&tmp, "megadrive").unwrap();
+        let bios = console_bios_dir(&tmp, "megadrive");
+
+        assert!(games.is_dir());
+        assert!(saves.is_dir());
+        assert!(bios.is_dir());
 
         let _ = fs::remove_dir_all(&tmp);
     }
