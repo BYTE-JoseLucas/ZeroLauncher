@@ -580,6 +580,7 @@ async fn download_and_extract_core(
     tmp_dir: &Path,
     spec: &RetroArchCoreSpec,
     override_url: Option<&str>,
+    expected_sha256: Option<&str>,
 ) -> Result<(String, u64), String> {
     let core_url = override_url
         .filter(|u| u.starts_with("https://"))
@@ -631,6 +632,20 @@ async fn download_and_extract_core(
 
     let zip_path = tmp_dir.join(format!("{}.zip", spec.dll_name));
     fs::write(&zip_path, &core_bytes).map_err(|e| e.to_string())?;
+
+    if let Some(expected_sha) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        let verify_path = zip_path.clone();
+        let expected_owned = expected_sha.to_string();
+        if let Err(err) = tokio::task::spawn_blocking(move || {
+            crate::downloader::verify_file_sha256(&verify_path, &expected_owned)
+        })
+        .await
+        .map_err(|e| format!("Erro interno na verificação SHA-256 do core: {}", e))?
+        {
+            let _ = fs::remove_file(&zip_path);
+            return Err(err);
+        }
+    }
 
     let cores_dir = retroarch_cores_dir(workspace);
     fs::create_dir_all(&cores_dir).map_err(|e| e.to_string())?;
@@ -689,7 +704,7 @@ pub async fn install_portable_retroarch(
                 ),
             );
             if let Err(err) =
-                download_and_extract_core(&client, workspace, &tmp_dir, spec, None).await
+                download_and_extract_core(&client, workspace, &tmp_dir, spec, None, None).await
             {
                 log::warn!("Falha ao instalar core {}: {}", spec.core_name, err);
             }
@@ -782,6 +797,7 @@ pub async fn install_single_core(
             &tmp_dir,
             spec,
             entry.download_url.as_deref(),
+            entry.sha256.as_deref(),
         )
         .await
     }

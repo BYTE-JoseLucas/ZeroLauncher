@@ -10,8 +10,9 @@ use chrono::Utc;
 use futures_util::StreamExt;
 use regex::Regex;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -485,6 +486,39 @@ fn copy_dir_overlay(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Verifies a downloaded file's SHA-256 digest against a 64-character hex string.
+pub(crate) fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), String> {
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Checksum SHA-256 inválido no catálogo (esperado 64 dígitos hex).".to_string());
+    }
+
+    let file = File::open(path)
+        .map_err(|e| format!("Erro ao abrir arquivo para verificar SHA-256: {}", e))?;
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Erro ao ler arquivo para verificar SHA-256: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+
+    let actual = hex::encode(hasher.finalize());
+    if actual != expected {
+        return Err(format!(
+            "Falha na verificação de integridade SHA-256: esperado {}, obtido {}.",
+            expected, actual
+        ));
+    }
+    Ok(())
+}
+
 /// If an extracted archive wrapped everything in a single root folder, returns that inner folder.
 fn unwrap_single_root_dir(dir: &Path) -> PathBuf {
     if let Ok(entries) = fs::read_dir(dir) {
@@ -675,6 +709,27 @@ pub async fn install_or_update_emulator(
         }
     }
     drop(out_file);
+
+    if let Some(expected_sha) = entry
+        .sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let expected_owned = expected_sha.to_string();
+        let verify_path = archive_path.clone();
+        let verify_res =
+            tokio::task::spawn_blocking(move || verify_file_sha256(&verify_path, &expected_owned))
+                .await
+                .map_err(|e| format!("Erro interno na verificação SHA-256: {}", e));
+        match verify_res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) | Err(e) => {
+                let _ = fs::remove_dir_all(&temp_root);
+                return Err(e);
+            }
+        }
+    }
 
     emit_progress(
         app,
@@ -1077,6 +1132,25 @@ mod tests {
             "hello"
         );
         assert!(!tmp.join("escape.txt").exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_verify_file_sha256_accepts_match_and_rejects_mismatch() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zl_sha256_test_{}",
+            Utc::now().timestamp_nanos_opt().unwrap_or(0)
+        ));
+        fs::create_dir_all(&tmp).unwrap();
+        let file_path = tmp.join("payload.bin");
+        fs::write(&file_path, b"zerolauncher").unwrap();
+
+        let expected = hex::encode(Sha256::digest(b"zerolauncher"));
+        assert!(verify_file_sha256(&file_path, &expected).is_ok());
+        assert!(verify_file_sha256(&file_path, &expected.to_ascii_uppercase()).is_ok());
+        assert!(verify_file_sha256(&file_path, &"0".repeat(64)).is_err());
+        assert!(verify_file_sha256(&file_path, "not-a-valid-sha256").is_err());
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }

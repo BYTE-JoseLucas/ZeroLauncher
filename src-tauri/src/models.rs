@@ -40,6 +40,8 @@ pub struct EmulatorCatalogEntry {
     pub pros: Option<String>,
     #[serde(default)]
     pub cons: Option<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

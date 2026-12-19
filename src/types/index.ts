@@ -47,6 +47,7 @@ export interface EmulatorCatalogEntry {
   rating?: number | null;
   pros?: string | null;
   cons?: string | null;
+  sha256?: string | null;
 }
 
 export interface InstalledEmulatorInfo {
