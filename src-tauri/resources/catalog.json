@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-19T11:30:09Z",
+  "updated_at": "2026-12-19T16:31:42Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -354,7 +354,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^melonds_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/melonds_libretro.dll.zip",
-      "latest_version": "2026-12-18",
+      "latest_version": "2026-12-19",
       "executable_name": "melonds_libretro.dll",
       "executable_fallbacks": [
         "melonds_libretro.dll"
