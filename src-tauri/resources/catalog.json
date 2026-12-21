@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-21T03:59:43Z",
+  "updated_at": "2026-12-21T14:16:17Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.248/pcsx2-v2.9.248-windows-x64-Qt.7z",
-      "latest_version": "v2.9.248",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.252/pcsx2-v2.9.252-windows-x64-Qt.7z",
+      "latest_version": "v2.9.252",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
@@ -175,7 +175,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mgba_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mgba_libretro.dll.zip",
-      "latest_version": "2026-12-20",
+      "latest_version": "2026-12-21",
       "executable_name": "mgba_libretro.dll",
       "executable_fallbacks": [
         "mgba_libretro.dll"
@@ -211,7 +211,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mesen_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mesen_libretro.dll.zip",
-      "latest_version": "2026-12-20",
+      "latest_version": "2026-12-21",
       "executable_name": "mesen_libretro.dll",
       "executable_fallbacks": [
         "mesen_libretro.dll"
@@ -246,7 +246,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^snes9x_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/snes9x_libretro.dll.zip",
-      "latest_version": "2026-12-20",
+      "latest_version": "2026-12-21",
       "executable_name": "snes9x_libretro.dll",
       "executable_fallbacks": [
         "snes9x_libretro.dll"
@@ -354,7 +354,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^melonds_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/melonds_libretro.dll.zip",
-      "latest_version": "2026-12-20",
+      "latest_version": "2026-12-21",
       "executable_name": "melonds_libretro.dll",
       "executable_fallbacks": [
         "melonds_libretro.dll"
@@ -499,7 +499,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mupen64plus_next_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mupen64plus_next_libretro.dll.zip",
-      "latest_version": "2026-12-20",
+      "latest_version": "2026-12-21",
       "executable_name": "mupen64plus_next_libretro.dll",
       "executable_fallbacks": [
         "mupen64plus_next_libretro.dll"
@@ -535,7 +535,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^genesis_plus_gx_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/genesis_plus_gx_libretro.dll.zip",
-      "latest_version": "2026-12-20",
+      "latest_version": "2026-12-21",
       "executable_name": "genesis_plus_gx_libretro.dll",
       "executable_fallbacks": [
         "genesis_plus_gx_libretro.dll"
@@ -646,7 +646,7 @@
       "repo": "xemu-project/xemu",
       "api_base": null,
       "asset_pattern": "(?i)^xemu-[0-9.]+(?:-\\d+-g[0-9a-f]+)?-windows-x86_64\\.zip$",
-      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.141-2-gfdffc507c7-windows-x86_64.zip",
+      "download_url": "https://github.com/xemu-project/xemu/releases/download/pre-release/xemu-0.8.141-4-ged6d226282-windows-x86_64.zip",
       "latest_version": "pre-release",
       "executable_name": "xemu.exe",
       "executable_fallbacks": [
