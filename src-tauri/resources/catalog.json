@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-22T13:30:14Z",
+  "updated_at": "2026-12-22T22:45:09Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -137,8 +137,8 @@
       "repo": "hrydgard/ppsspp",
       "api_base": null,
       "asset_pattern": "(?i)PPSSPP-.*-Windows-x64\\.zip$",
-      "download_url": "https://github.com/hrydgard/ppsspp/releases/download/v2.0.1/PPSSPP-v2.0.1-Windows-x64.zip",
-      "latest_version": "v2.0.1",
+      "download_url": "https://github.com/hrydgard/ppsspp/releases/download/v2.0.2/PPSSPP-v2.0.2-Windows-x64.zip",
+      "latest_version": "v2.0.2",
       "executable_name": "PPSSPPWindows64.exe",
       "executable_fallbacks": [
         "PPSSPPWindows64.exe",
