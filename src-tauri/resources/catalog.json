@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-25T04:41:44Z",
+  "updated_at": "2026-12-25T13:04:53Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -16,8 +16,8 @@
       "repo": "dolphin-emu/dolphin",
       "api_base": "https://dolphin-emu.org/update/latest/beta",
       "asset_pattern": "(?i)dolphin-.*-x64\\.7z$",
-      "download_url": "https://dl.dolphin-emu.org/releases/2609b/dolphin-2609b-x64.7z",
-      "latest_version": "2609b",
+      "download_url": "https://dl.dolphin-emu.org/releases/2612/dolphin-2612-x64.7z",
+      "latest_version": "2612",
       "executable_name": "Dolphin.exe",
       "executable_fallbacks": [
         "Dolphin.exe"
@@ -211,7 +211,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mesen_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mesen_libretro.dll.zip",
-      "latest_version": "2026-12-24",
+      "latest_version": "2026-12-25",
       "executable_name": "mesen_libretro.dll",
       "executable_fallbacks": [
         "mesen_libretro.dll"
@@ -354,7 +354,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^melonds_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/melonds_libretro.dll.zip",
-      "latest_version": "2026-12-24",
+      "latest_version": "2026-12-25",
       "executable_name": "melonds_libretro.dll",
       "executable_fallbacks": [
         "melonds_libretro.dll"
@@ -499,7 +499,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mupen64plus_next_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mupen64plus_next_libretro.dll.zip",
-      "latest_version": "2026-12-24",
+      "latest_version": "2026-12-25",
       "executable_name": "mupen64plus_next_libretro.dll",
       "executable_fallbacks": [
         "mupen64plus_next_libretro.dll"
@@ -715,8 +715,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-24-b485cad3dd86951fae0f336c22655fc5d8cfd539/shadps4-win64-sdl-2026-12-24-b485cad.zip",
-      "latest_version": "Pre-release-shadPS4-2026-12-24-b485cad3dd86951fae0f336c22655fc5d8cfd539",
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-25-f48aa836763b72cea6f7cd86a4557204e43343ea/shadps4-win64-sdl-2026-12-25-f48aa83.zip",
+      "latest_version": "Pre-release-shadPS4-2026-12-25-f48aa836763b72cea6f7cd86a4557204e43343ea",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
