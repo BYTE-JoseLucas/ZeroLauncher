@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-27T12:41:10Z",
+  "updated_at": "2026-12-27T21:53:35Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -175,7 +175,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mgba_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mgba_libretro.dll.zip",
-      "latest_version": "2026-12-26",
+      "latest_version": "2026-12-27",
       "executable_name": "mgba_libretro.dll",
       "executable_fallbacks": [
         "mgba_libretro.dll"
