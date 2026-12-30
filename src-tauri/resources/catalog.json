@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-29T23:06:27Z",
+  "updated_at": "2026-12-30T04:58:42Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.274/pcsx2-v2.9.274-windows-x64-Qt.7z",
-      "latest_version": "v2.9.274",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.275/pcsx2-v2.9.275-windows-x64-Qt.7z",
+      "latest_version": "v2.9.275",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
