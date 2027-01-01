@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-31T23:10:33Z",
+  "updated_at": "2027-01-01T05:25:59Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -57,8 +57,8 @@
       "repo": "PCSX2/pcsx2",
       "api_base": null,
       "asset_pattern": "(?i)pcsx2-.*-windows-x64-Qt\\.(7z|zip)$",
-      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.278/pcsx2-v2.9.278-windows-x64-Qt.7z",
-      "latest_version": "v2.9.278",
+      "download_url": "https://github.com/PCSX2/pcsx2/releases/download/v2.9.282/pcsx2-v2.9.282-windows-x64-Qt.7z",
+      "latest_version": "v2.9.282",
       "executable_name": "pcsx2-qt.exe",
       "executable_fallbacks": [
         "pcsx2-qt.exe",
@@ -715,8 +715,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-31-f733c7b9480edf13edd7a5257f1d33966c57c051/shadps4-win64-sdl-2026-12-31-f733c7b.zip",
-      "latest_version": "Pre-release-shadPS4-2026-12-31-f733c7b9480edf13edd7a5257f1d33966c57c051",
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-31-272a31ba0e298f5015f3ede4b2202205ed6f1e38/shadps4-win64-sdl-2026-12-31-272a31b.zip",
+      "latest_version": "Pre-release-shadPS4-2026-12-31-272a31ba0e298f5015f3ede4b2202205ed6f1e38",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
