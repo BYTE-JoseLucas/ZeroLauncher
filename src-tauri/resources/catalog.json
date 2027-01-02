@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2027-01-02T04:53:45Z",
+  "updated_at": "2027-01-02T13:01:59Z",
   "emulators": [
     {
       "id": "gamecube",
@@ -175,7 +175,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mgba_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mgba_libretro.dll.zip",
-      "latest_version": "2027-01-01",
+      "latest_version": "2027-01-02",
       "executable_name": "mgba_libretro.dll",
       "executable_fallbacks": [
         "mgba_libretro.dll"
@@ -211,7 +211,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mesen_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mesen_libretro.dll.zip",
-      "latest_version": "2027-01-01",
+      "latest_version": "2027-01-02",
       "executable_name": "mesen_libretro.dll",
       "executable_fallbacks": [
         "mesen_libretro.dll"
@@ -246,7 +246,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^snes9x_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/snes9x_libretro.dll.zip",
-      "latest_version": "2027-01-01",
+      "latest_version": "2027-01-02",
       "executable_name": "snes9x_libretro.dll",
       "executable_fallbacks": [
         "snes9x_libretro.dll"
@@ -354,7 +354,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^melonds_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/melonds_libretro.dll.zip",
-      "latest_version": "2027-01-01",
+      "latest_version": "2027-01-02",
       "executable_name": "melonds_libretro.dll",
       "executable_fallbacks": [
         "melonds_libretro.dll"
@@ -499,7 +499,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^mupen64plus_next_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/mupen64plus_next_libretro.dll.zip",
-      "latest_version": "2027-01-01",
+      "latest_version": "2027-01-02",
       "executable_name": "mupen64plus_next_libretro.dll",
       "executable_fallbacks": [
         "mupen64plus_next_libretro.dll"
@@ -535,7 +535,7 @@
       "api_base": null,
       "asset_pattern": "(?i)^genesis_plus_gx_libretro\\.dll\\.zip$",
       "download_url": "https://buildbot.libretro.com/nightly/windows/x86_64/latest/genesis_plus_gx_libretro.dll.zip",
-      "latest_version": "2027-01-01",
+      "latest_version": "2027-01-02",
       "executable_name": "genesis_plus_gx_libretro.dll",
       "executable_fallbacks": [
         "genesis_plus_gx_libretro.dll"
@@ -715,8 +715,8 @@
       "repo": "shadps4-emu/shadPS4",
       "api_base": null,
       "asset_pattern": "(?i)shadps4-win64-sdl-.*\\.zip$",
-      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2026-12-31-272a31ba0e298f5015f3ede4b2202205ed6f1e38/shadps4-win64-sdl-2026-12-31-272a31b.zip",
-      "latest_version": "Pre-release-shadPS4-2026-12-31-272a31ba0e298f5015f3ede4b2202205ed6f1e38",
+      "download_url": "https://github.com/shadps4-emu/shadPS4/releases/download/Pre-release-shadPS4-2027-01-02-03a4e33fea37f854e4869185c4f4a23b79fc07a5/shadps4-win64-sdl-2027-01-02-03a4e33.zip",
+      "latest_version": "Pre-release-shadPS4-2027-01-02-03a4e33fea37f854e4869185c4f4a23b79fc07a5",
       "executable_name": "shadPS4.exe",
       "executable_fallbacks": [
         "shadPS4.exe",
